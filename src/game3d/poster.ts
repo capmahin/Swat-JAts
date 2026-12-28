@@ -17,6 +17,8 @@ type Fan = ReadonlyArray<readonly [number, number, number, number]>;
 const WIDE: Fan = [[0.5, -0.16, 0, -0.06], [-0.62, -0.1, -0.22, 0.1], [0.1, -0.26, -0.06, -0.02], [-1.02, 0, -0.3, 0.1], [-1, 0.12, 0.12, 0.18]];
 /** On tall screens the words start right under the jet. */
 const TALL: Fan = [[0.66, 0.02, 0.1, -0.06], [-0.5, -0.02, -0.12, 0.06], [0.1, -0.24, -0.24, -0.02], [0.72, 0.24, 0.24, -0.06], [-0.78, 0.14, 0.2, 0.12]];
+/** Around the speedboat they fly above the water. */
+const SEA: Fan = [[0.45, 0.5, 1.05, -0.06], [-0.72, 0.42, -0.4, 0.1], [-0.15, 0.68, 0.7, -0.02], [-1.2, 0.3, -0.6, 0.1], [-1.3, 0.62, 0.3, 0.18]];
 /** Where the drones stay on the screen: across and up from -1 to 1, and how far away in jet lengths. They keep it when the jet is turned. */
 const ESCORT_WIDE: ReadonlyArray<readonly [number, number, number]> = [[0.36, -0.4, 2.2], [0.78, -0.47, 3.6]];
 const ESCORT_TALL: ReadonlyArray<readonly [number, number, number]> = [[0.62, 0.08, 4.4], [-0.66, 0.12, 5]];
@@ -41,6 +43,7 @@ export class Poster {
   private readonly o = new THREE.Vector3();
   private readonly q = new THREE.Quaternion();
   private readonly r = new THREE.Quaternion();
+  private readonly level = new THREE.Quaternion();
   private readonly e = new THREE.Euler();
   private readonly s = new THREE.Vector3();
   private readonly c = new THREE.Color();
@@ -91,6 +94,8 @@ export class Poster {
   /** Puts everything in its place around the jet. `late` is 1 while a new jet rushes in, 0 once it has arrived. */
   public pose(cast: Cast, craft: Craft, camera: THREE.PerspectiveCamera, vel: THREE.Vector3, time: number, dt: number, late: number, tint: string, yaw: number): void {
     const jet = craft.root;
+    // The boat rolls and pitches; what flies beside it does not.
+    const hold = craft.boat ? this.level.setFromEuler(this.e.set(0, yaw, 0)) : jet.quaternion;
     const length = craft.length;
     // The plate fills the whole picture at a distance just behind the jet, whatever the view is shifted by.
     const far = camera.position.distanceTo(jet.position) + length * 1.15;
@@ -109,10 +114,10 @@ export class Poster {
     this.smoke -= Math.floor(this.smoke);
     let n = 0;
     RACK.forEach((k, i) => {
-      const [x, y, z, out] = (this.tall ? TALL : WIDE)[i];
+      const [x, y, z, out] = (craft.boat ? SEA : this.tall ? TALL : WIDE)[i];
       const sway = time * 0.7 + i * 1.7;
-      this.p.set(x * unit + Math.sin(sway) * 0.25, y * unit + Math.sin(sway * 1.3) * 0.2, z * unit - late * length * 0.8 + Math.sin(sway * 0.6) * 0.5).applyQuaternion(jet.quaternion).add(jet.position);
-      this.q.copy(jet.quaternion).multiply(this.r.setFromEuler(this.e.set(0, out, 0)));
+      this.p.set(x * unit + Math.sin(sway) * 0.25, y * unit + Math.sin(sway * 1.3) * 0.2, z * unit - late * length * 0.8 + Math.sin(sway * 0.6) * 0.5).applyQuaternion(hold).add(jet.position);
+      this.q.copy(hold).multiply(this.r.setFromEuler(this.e.set(0, out, 0)));
       cast.beads.push(this.p, this.q, size, k.color, 0.8, 0.8);
       cast.beads.streak(this.p, this.q, size, k.color, 9, 0.5);
       // Coloured smoke stays behind in the air.
@@ -135,7 +140,7 @@ export class Poster {
 
     // Air spins off every wingtip: ribbons 0 and 1 belong to the jet, the rest to the drones.
     jet.updateMatrixWorld();
-    craft.tips.slice(0, 2).forEach((t, i) => cast.vortices.trace(i, this.p.copy(t).applyMatrix4(jet.matrixWorld), time, 0.95, 1.4));
+    if (!craft.boat) craft.tips.slice(0, 2).forEach((t, i) => cast.vortices.trace(i, this.p.copy(t).applyMatrix4(jet.matrixWorld), time, 0.95, 1.4));
     const places = this.tall ? ESCORT_TALL : ESCORT_WIDE;
     cast.drones.show(places.length);
     places.forEach(([x, y, z], i) => {

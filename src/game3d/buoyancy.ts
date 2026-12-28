@@ -1,0 +1,148 @@
+/**
+ * A boat that really floats. Points along the keel ask the sea how deep they are; each one that is
+ * under water is pushed up. Speed, weight and the waves do the rest: the bow climbs a crest, the
+ * hull leaves the water, hangs, and falls back in.
+ */
+import * as THREE from "three";
+
+/** Heavier than on Earth, so that leaps stay snappy next to jets. */
+const G = 19;
+/** Depth in metres at which the hull carries its weight while it lies still. */
+const DRAFT = 0.55;
+/** Where the hull feels the water: x, y, z in metres, bow at -z. */
+const FEET: ReadonlyArray<readonly [number, number, number]> = [
+  [-0.7, 0.15, -8.6], [0.7, 0.15, -8.6], [-1.7, -0.45, -4.2], [1.7, -0.45, -4.2], [-2.1, -0.6, 1.4], [2.1, -0.6, 1.4], [-2.1, -0.6, 7.6], [2.1, -0.6, 7.6],
+];
+const STEP = 1 / 120;
+
+export interface Helm {
+  /** -1 to 1, right is positive. */
+  steer: number;
+  /** Speed asked for, and how eagerly the engine works towards it. */
+  want: number;
+  push: number;
+}
+
+export class Buoyancy {
+  public readonly pos = new THREE.Vector3();
+  public readonly vel = new THREE.Vector3();
+  public yaw = 0;
+  public pitch = 0;
+  public roll = 0;
+  private yawV = 0;
+  private pitchV = 0;
+  private rollV = 0;
+  /** Share of the hull in the water, 0 to 1. */
+  public wet = 1;
+  /** Seconds since the hull last touched the water, and how high above it the keel is. */
+  public air = 0;
+  public lift = 0;
+  /** Strength of the last landing in metres per second; whoever reads it sets it back to 0. */
+  public slam = 0;
+  /** True while the keel scrapes over ground. */
+  public aground = false;
+  private rest = 0;
+
+  constructor(private readonly sea: (x: number, z: number) => number, private readonly bed: (x: number, z: number) => number) {}
+
+  public place(x: number, z: number, yaw: number, speed = 0): void {
+    this.pos.set(x, this.sea(x, z), z);
+    this.yaw = yaw;
+    this.vel.set(-Math.sin(yaw) * speed, 0, -Math.cos(yaw) * speed);
+    this.pitch = this.roll = this.yawV = this.pitchV = this.rollV = this.air = this.slam = this.rest = this.lift = 0;
+    this.wet = 1;
+    this.aground = false;
+  }
+
+  /** Speed along the keel. */
+  public get speed(): number {
+    return -this.vel.x * Math.sin(this.yaw) - this.vel.z * Math.cos(this.yaw);
+  }
+
+  public update(dt: number, helm: Helm, sea = this.sea): void {
+    this.rest = Math.min(this.rest + dt, 0.06);
+    for (; this.rest >= STEP; this.rest -= STEP) this.step(helm, sea);
+  }
+
+  private step(helm: Helm, sea: (x: number, z: number) => number): void {
+    const [sy, cy, sp, cp] = [Math.sin(this.yaw), Math.cos(this.yaw), Math.sin(this.pitch), Math.cos(this.pitch)];
+    const sr = Math.sin(this.roll);
+    let up = -G;
+    let turnP = 0;
+    let turnR = 0;
+    let wet = 0;
+    let gap = Infinity;
+    const share = G / (FEET.length * DRAFT);
+    const fast = Math.min(1, Math.max(0, this.speed) / 70);
+    for (const [x, y, z] of FEET) {
+      const wx = this.pos.x + x * cy + z * sy;
+      const wz = this.pos.z - x * sy + z * cy;
+      const at = this.pos.y + y * cp - z * sp + x * sr;
+      const deep = sea(wx, wz) - at;
+      gap = Math.min(gap, -deep);
+      if (deep <= 0) continue;
+      wet += 1 / FEET.length;
+      // How fast this part of the hull moves up or down, compared with the water passing below it.
+      const ahead = 0.6;
+      const rise = (sea(wx - sy * ahead, wz - cy * ahead) - sea(wx, wz)) / ahead;
+      const sink = this.vel.y - z * this.pitchV + x * this.rollV - rise * this.speed * 0.42;
+      const force = share * Math.min(deep, 2.2) * (1 + fast * 0.5) - sink * 0.4;
+      up += force;
+      turnP -= force * z;
+      turnR += force * x;
+    }
+    const [fx, fz] = [-sy, -cy];
+    const along = this.vel.x * fx + this.vel.z * fz;
+    const side = this.vel.x * -fz + this.vel.z * fx;
+    // The propeller only bites in the water, and the keel only holds there.
+    const bite = Math.min(1, wet * 2.2);
+    let push = (helm.want - along) * helm.push * bite;
+    push = Math.max(-38 * Math.max(1, helm.push), Math.min(46, push));
+    const slip = -side * (2.1 - fast * 0.7) * bite;
+    this.vel.x += (fx * push - fz * slip) * STEP;
+    this.vel.z += (fz * push + fx * slip) * STEP;
+    this.vel.y += up * STEP;
+
+    // On the plane the bow rides high, and the boat leans into its turns.
+    const trim = 0.035 + 0.05 * fast + push * 0.0012;
+    const lean = -helm.steer * (0.12 + 0.34 * fast);
+    turnP = turnP / 30 + (trim - this.pitch) * 2.2 * bite - this.pitchV * (0.55 + 1.5 * bite);
+    turnR = turnR / 7 + (lean - this.roll) * (3 + 9 * bite) - this.rollV * (1.6 + 4 * bite);
+    this.pitchV += turnP * STEP;
+    this.rollV += turnR * STEP;
+    const grip = helm.steer * (0.35 + 0.85 * Math.min(1, Math.abs(along) / 26)) * (1.05 - fast * 0.25);
+    this.yawV += (-grip - this.yawV) * (bite > 0 ? 4.6 : 0.6) * STEP;
+    this.pitch = Math.max(-0.7, Math.min(0.75, this.pitch + this.pitchV * STEP));
+    this.roll = Math.max(-0.9, Math.min(0.9, this.roll + this.rollV * STEP));
+    this.yaw += this.yawV * STEP;
+
+    if (wet > 0 && this.wet === 0 && this.air > 0.12) this.slam = Math.max(this.slam, -this.vel.y);
+    this.wet = wet;
+    this.lift = Math.max(0, gap);
+    this.air = wet > 0 ? 0 : this.air + STEP;
+
+    // Shallow water: the ground pushes back, down the slope of the beach.
+    this.aground = false;
+    for (const z of [-8, 0, 8]) {
+      const bx = this.pos.x + z * sy;
+      const bz = this.pos.z + z * cy;
+      const h = this.bed(bx, bz);
+      if (h < -1.6 || h < this.pos.y - 3) continue;
+      const nx = this.bed(bx + 3, bz) - this.bed(bx - 3, bz);
+      const nz = this.bed(bx, bz + 3) - this.bed(bx, bz - 3);
+      const l = Math.hypot(nx, nz) || 1;
+      const into = (this.vel.x * nx + this.vel.z * nz) / l;
+      const hard = Math.min(4, h + 1.6);
+      if (into > 0) {
+        this.vel.x -= (nx / l) * into * 1.25;
+        this.vel.z -= (nz / l) * into * 1.25;
+      }
+      this.vel.x -= (nx / l) * hard * 22 * STEP;
+      this.vel.z -= (nz / l) * hard * 22 * STEP;
+      this.pos.x -= (nx / l) * hard * 0.05;
+      this.pos.z -= (nz / l) * hard * 0.05;
+      this.aground = true;
+    }
+    this.pos.addScaledVector(this.vel, STEP);
+  }
+}

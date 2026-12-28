@@ -6,7 +6,7 @@ import { padScore, romanNumeral } from "./ui";
 import "../cockpit.css";
 
 /** Presses act at once on touch; Enter and Space still work for the keyboard. */
-const tap = (run: () => void) => ({
+export const tap = (run: () => void) => ({
   onPointerDown: (event: PointerEvent) => {
     event.preventDefault();
     run();
@@ -17,7 +17,7 @@ const tap = (run: () => void) => ({
 });
 
 /** For controls that work for as long as they are held. */
-const hold = (run: (on: boolean) => void) => ({
+export const hold = (run: (on: boolean) => void) => ({
   onPointerDown: (event: PointerEvent<HTMLElement>) => {
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -42,8 +42,12 @@ function RadarScreen({ hud }: { hud: HudState }): ReactNode {
     canvas.width = canvas.height = S;
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let raf = 0;
+    let drawn = 0;
+    const slow = window.matchMedia("(pointer: coarse)").matches;
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
+      if (slow && now - drawn < 48) return;
+      drawn = now;
       const c = S / 2;
       g.fillStyle = "#04200e";
       g.fillRect(0, 0, S, S);
@@ -110,7 +114,7 @@ function Switch({ name, keyName, on, state, onPress }: { name: string; keyName: 
 const ORDERS = ["Form", "Hunt", "Guard"];
 
 /** The panels on both sides of the cockpit view. Every button on them works. */
-export function CockpitPanels({ hud, actions }: { hud: HudState; actions: GameActions }): ReactNode {
+export function CockpitPanels({ hud, actions, pad = false }: { hud: HudState; actions: GameActions; /** The touch controls take over engine, specials and triggers. */ pad?: boolean }): ReactNode {
   const { pit, rack } = hud;
   if (!pit || !rack) return null;
   const pct = (v: number): string => `${Math.round(Math.min(1, Math.max(0, v)) * 100)}%`;
@@ -139,7 +143,7 @@ export function CockpitPanels({ hud, actions }: { hud: HudState; actions: GameAc
   ];
   const ready = (rack.ready[rack.pick] ?? 0) >= 1;
   return (
-    <div className="pit">
+    <div className={`pit ${pad ? "has-pad" : ""}`}>
       <div className={`pit-goal ${boss ? "is-boss" : ""}`} role="status">
         <span>{boss ? hud.boss : `Sector ${hud.sector}`}</span>
         <i style={{ "--v": pct(hud.progress) } as CSSProperties} />
@@ -163,7 +167,7 @@ export function CockpitPanels({ hud, actions }: { hud: HudState; actions: GameAc
         </div>
       </div>
 
-      <div className="pit-engine" role="group" aria-label="Engine">
+      {pad ? null : <div className="pit-engine" role="group" aria-label="Engine">
         <button type="button" className="pit-key" aria-label="Hold for nitro (Shift)" title="Nitro (Shift)" {...hold((on) => actions.throttle(on ? 1 : 0))}>
           Nitro
         </button>
@@ -173,7 +177,7 @@ export function CockpitPanels({ hud, actions }: { hud: HudState; actions: GameAc
         <button type="button" className="pit-key" aria-label="Hold to brake (X)" title="Brake (X)" {...hold((on) => actions.throttle(on ? -1 : 0))}>
           Brake
         </button>
-      </div>
+      </div>}
 
       <div className="pit-side pit-right">
         <div className={`pit-health ${hud.hull <= 1 ? "is-low" : ""}`} role="img" aria-label={`Health ${hud.hull} of ${hud.maxHull}`}>
@@ -184,14 +188,14 @@ export function CockpitPanels({ hud, actions }: { hud: HudState; actions: GameAc
             ))}
           </div>
         </div>
-        <div className="pit-specials" role="group" aria-label="Special weapons">
+        {pad ? null : <div className="pit-specials" role="group" aria-label="Special weapons">
           {specials.map(([key, name, v, run]) => (
             <button key={key} type="button" className={v >= 0.995 ? "is-ready" : ""} style={{ "--v": pct(v) } as CSSProperties} aria-label={`${name} (${key})`} title={`${name} (${key})`} {...tap(run)}>
               <b>{key}</b>
               <span>{name}</span>
             </button>
           ))}
-        </div>
+        </div>}
         <div className="pit-rack" role="group" aria-label="Missile menu">
           {RACK.map((m, i) => (
             <button
@@ -211,14 +215,14 @@ export function CockpitPanels({ hud, actions }: { hud: HudState; actions: GameAc
             </button>
           ))}
         </div>
-        <div className="pit-fire">
+        {pad ? null : <div className="pit-fire">
           <button type="button" className={`pit-gun ${hud.charge >= 1 ? "is-full" : ""}`} style={{ "--v": pct(hud.charge) } as CSSProperties} aria-label="Hold to fire the guns and charge a power missile (Space)" title="Guns (hold)" {...hold((on) => actions.gun(on))}>
             Gun
           </button>
           <button type="button" className={`pit-msl ${ready || rack.watching ? "is-ready" : ""} ${pit.locked ? "is-locked" : ""}`} aria-label={rack.watching ? "Back to the jet (F)" : "Fire the chosen missile (F)"} title="Missile (F)" {...tap(actions.fireMissile)}>
             {rack.watching ? "Back" : "Missile"}
           </button>
-        </div>
+        </div>}
       </div>
     </div>
   );

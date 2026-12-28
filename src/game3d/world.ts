@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { AIR, AIR_FN, installAir, SKY_FN, type Sky, skyTexture, solveSky, writeSky } from "./atmosphere";
 import { Cloudscape, SHADE_FN } from "./cloudscape";
+import { detail } from "./detail";
 import { Mirror } from "./mirror";
 import { LAMP_HEAD, lampGeometry, meterUv, railGeometry, roadDistance, roadIndex, roadInTile, Traffic } from "./roads";
 import { asphalt, brick, grass, type Pbr, rock, rust, sand, treeAtlas } from "./surfaces";
@@ -13,6 +14,8 @@ import { groundHeight, SEG, TILE, tileHeights } from "./terrain";
 import { Clouds } from "./clouds";
 import { fbm, hash2, waveTile } from "./textures";
 import { MAX_BEAMS } from "./volumetric";
+import { Horizon } from "./varnish";
+import { Wake, WAKE_FN } from "./wake";
 
 export { groundHeight };
 
@@ -90,6 +93,10 @@ const roadCrosses = (x: number, size: number): boolean => Math.abs(x + size / 2 
 const SWELL: ReadonlyArray<readonly [number, number, number, number]> = [
   [0.86, 0.51, 190, 0.42], [0.97, -0.24, 117, 0.27], [0.55, 0.84, 71, 0.16], [0.99, 0.12, 43, 0.1], [0.72, -0.69, 27, 0.06],
 ];
+/** One more, short wave that only shows from a boat; from the air it would be wasted. */
+const CHOP: readonly [number, number, number, number] = [0.35, 0.94, 17, 0.034];
+/** How far water moves sideways as a wave passes, as a share of its height: this sharpens the crests. */
+const STEEP = 0.9;
 
 const SKY = SKY_FN;
 const FOG_FN = `
@@ -124,7 +131,7 @@ vec3 rockAt(vec3 n){
   vec3 w = pow(abs(n), vec3(4.0)); w /= w.x + w.y + w.z;
   vec3 wide, b2; vec2 r2; layer(1.0 / 143.0, w, wide, b2, r2);
   vec3 near = vec3(0.4), b1 = vec3(0.0); vec2 r1 = vec2(0.9, 0.8);
-  float far = smoothstep(900.0, 1300.0, length(vWp - cameraPosition));
+  float far = smoothstep(${detail.rock[0]}.0, ${detail.rock[1]}.0, length(vWp - cameraPosition));
   if (far < 1.0) { vec3 c; vec3 b; vec2 r; layer(1.0 / 26.0, w, c, b, r); near = mix(c, near * vec3(1.0, 0.96, 0.9), far); b1 = b * (1.0 - far); r1 = mix(r, r1, far); }
   gNormal = normalize(n + (b1 + b2 * 1.2) * 0.72);
   gRough = r1.x * 0.9;
@@ -200,6 +207,8 @@ interface Tile {
   /** Small things, hidden far away and in the mirror. */
   fine: THREE.Object3D[];
   forests: THREE.InstancedMesh[];
+  /** Houses, piers and towers. */
+  built: THREE.Object3D[];
   /** Surfaces that face the mirror and would block it. */
   flat: THREE.Object3D[];
   piers: THREE.Object3D | null;
@@ -214,12 +223,13 @@ interface Lighthouse {
 
 /** Rings of water around the camera: small steps close by, wide ones toward the horizon. */
 function seaGeometry(): THREE.BufferGeometry {
-  const RINGS = 172;
-  const TURN = 168;
+  const [RINGS, TURN] = detail.sea;
+  // Fewer rings take wider steps, so the sea always reaches the horizon.
+  const grow = 1.047 ** (171 / (RINGS - 1));
   const pos = new Float32Array((RINGS * TURN + 1) * 3);
   const idx: number[] = [];
   for (let r = 0; r < RINGS; r += 1) {
-    const d = 4 * 1.047 ** r + r * 0.4;
+    const d = 4 * grow ** r + r * 0.4;
     for (let a = 0; a < TURN; a += 1) {
       const w = ((a + (r % 2) * 0.5) / TURN) * Math.PI * 2;
       const i = r * TURN + a + 1;
@@ -244,6 +254,10 @@ export class World {
   private readonly tiles = new Map<string, Tile | null>();
   private queue: Array<[number, number]> = [];
   private center = "";
+  /** The tile being built, on devices that spread it over several frames. */
+  private job: { i: number; j: number; work: Generator<void, Tile | null> } | null = null;
+  /** Share of the trees and small things drawn, lowered when a phone can't keep up. */
+  public lush = 1;
 
   private readonly u: Record<string, THREE.IUniform>;
   private readonly dome: THREE.Mesh;
@@ -262,6 +276,10 @@ export class World {
   private readonly rain: THREE.LineSegments;
   private readonly snow: THREE.Mesh;
   public readonly mirror = new Mirror();
+  /** Foam and ridges that boats and monsters leave on the water. */
+  public readonly wake = new Wake();
+  /** Land on the horizon, for whatever is mirrored in varnish and wet skin. */
+  public readonly horizon = new Horizon(groundHeight);
   private readonly surf: Record<"rock" | "grass" | "sand" | "asphalt" | "rust" | "brick", Pbr>;
   private readonly land: THREE.MeshStandardMaterial;
   private readonly boulder: THREE.MeshStandardMaterial;
@@ -309,7 +327,6 @@ export class World {
   constructor(
     private readonly scene: THREE.Scene,
     noise: THREE.Texture,
-    coarse: boolean,
   ) {
     this.skies = LOOKS.map((l) => solveSky(l.sun, l.dust, l.murk, l, 11));
     this.looks = LOOKS.map((l, i) => ({ ...l, zenith: this.skies[i].zenith, horizon: this.skies[i].air, light: this.skies[i].light }));
@@ -322,13 +339,13 @@ export class World {
     this.u = {
       uZenith: v3(), uHorizon: v3(), uGlow: v3(), uSun: v3(), uSea: v3(), uLight: v3(), uCloud: v3(), uShade: v3(),
       uFog: { value: 0.0004 }, uTime: { value: 0 }, uStars: { value: 0 }, uFlash: { value: 0 }, uRain: { value: 0 }, uSnow: { value: 0 }, uFlakes: { value: 0 }, uLamps: { value: 1 }, uNoise: { value: noise },
-      uMirror: this.mirror.texture, uMirrorM: this.mirror.matrix, uWaves: { value: waveTile() }, uCover: { value: 0.5 }, uRush: v3(), uSky: { value: this.skyTex }, uCloudY: { value: 560 }, uSwell: { value: 1.5 }, ...AIR,
+      uMirror: this.mirror.texture, uMirrorM: this.mirror.matrix, uWaves: { value: waveTile() }, uCover: { value: 0.5 }, uRush: v3(), uSky: { value: this.skyTex }, uCloudY: { value: 560 }, uSwell: { value: 1.5 }, uChop: { value: 0 }, uRidge: { value: this.horizon.texture }, ...this.wake.uniforms, ...AIR,
     };
     const surf = (this.surf = { rock: rock(), grass: grass(), sand: sand(), asphalt: asphalt(), rust: rust(), brick: brick() });
     scene.fog = this.fog;
     scene.add(this.group, this.hemi, this.sun, this.sun.target);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.mapSize.set(detail.shadow, detail.shadow);
     Object.assign(this.sun.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 160 });
     this.sun.shadow.bias = -0.0012;
     this.sun.shadow.normalBias = 0.04;
@@ -348,7 +365,7 @@ export class World {
               /* Stars: one jittered point per cell of a cube-ish grid. */
               vec3 g = d * 170.0; vec3 id = floor(g);
               vec3 r = fract(sin(vec3(dot(id, vec3(127.1,311.7,74.7)), dot(id, vec3(269.5,183.3,246.1)), dot(id, vec3(113.5,271.9,124.6)))) * 43758.5453);
-              float st = smoothstep(0.17, 0.0, length(fract(g) - 0.25 - r * 0.5)) * step(0.93, r.x);
+              float st = (1.0 - smoothstep(0.0, 0.17, length(fract(g) - 0.25 - r * 0.5))) * step(0.93, r.x);
               c += st * uStars * smoothstep(0.02, 0.45, d.y) * (0.6 + 0.4 * sin(uTime * 2.0 + r.y * 40.0)) * 1.6;
               /* High cirrus, combed out by the wind; in a storm the same layer closes into a low grey lid. */
               float lid = smoothstep(0.85, 1.0, uCover);
@@ -372,20 +389,21 @@ export class World {
       seaGeometry(),
       new THREE.ShaderMaterial({
         uniforms: this.u, transparent: true, depthWrite: true,
-        vertexShader: `varying vec3 vW; varying vec2 vS; varying float vCrest; uniform float uTime, uSwell;
+        vertexShader: `varying vec3 vW; varying vec2 vS; varying float vCrest; uniform float uTime, uSwell, uChop;
           void wave(vec2 d, float len, float part, vec2 p, float far, inout vec3 o, inout vec2 s, inout float c){
             /* Waves too short for the mesh out there are left to the normal maps. */
-            float a = uSwell * part * (1.0 - smoothstep(len * 3.5, len * 9.0, far)); if (a <= 0.0) return;
+            float a = uSwell * part * (1.0 - smoothstep(len * ${(3.5 * detail.seaReach).toFixed(2)}, len * ${(9 * detail.seaReach).toFixed(2)}, far)); if (a <= 0.0) return;
             float k = 6.28318 / len, t = dot(d, p) * k - sqrt(9.81 * k) * uTime, sn = sin(t), cs = cos(t);
             /* Water circles as a wave passes: that piles it into sharp crests and flat troughs. */
-            o += vec3(d.x * cs * a * 0.9, sn * a, d.y * cs * a * 0.9); s += d * cs * a * k; c += sn * a;
+            o += vec3(d.x * cs * a * ${STEEP}, sn * a, d.y * cs * a * ${STEEP}); s += d * cs * a * k; c += sn * a;
           }
           void main(){
             vec4 w = modelMatrix * vec4(position, 1.0); float far = length(position.xz);
             vec3 o = vec3(0.0); vS = vec2(0.0); vCrest = 0.0;
             ${SWELL.map(([x, z, l, a]) => `wave(vec2(${x.toFixed(3)}, ${z.toFixed(3)}), ${l.toFixed(1)}, ${a.toFixed(3)}, w.xz, far, o, vS, vCrest);`).join("\n            ")}
+            if (uChop > 0.0) wave(vec2(${CHOP[0]}, ${CHOP[1]}), ${CHOP[2].toFixed(1)}, ${CHOP[3]} * uChop, w.xz, far, o, vS, vCrest);
             w.xyz += o; vCrest /= max(uSwell, 0.1); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-        fragmentShader: `varying vec3 vW; varying vec2 vS; varying float vCrest; uniform sampler2D uNoise, uWaves; uniform float uTime, uFlash, uRain; uniform vec3 uSea, uLight, uHorizon; ${SKY} ${AIR_FN} ${MIRROR_FN} ${SHADE_FN}
+        fragmentShader: `varying vec3 vW; varying vec2 vS; varying float vCrest; uniform sampler2D uNoise, uWaves; uniform float uTime, uFlash, uRain; uniform vec3 uSea, uLight, uHorizon; ${SKY} ${AIR_FN} ${MIRROR_FN} ${SHADE_FN} ${WAKE_FN}
           void main(){
             /* With the camera just above the water, a pixel on the horizon can land infinitely far away. */
             vec3 toEye = clamp(cameraPosition - vW, -3e4, 3e4);
@@ -404,6 +422,7 @@ export class World {
             s2 = vec2(s2.x * 0.8 - s2.y * 0.6, s2.y * 0.8 + s2.x * 0.6); s3 = vec2(s3.x * 0.9 + s3.y * 0.44, s3.y * 0.9 - s3.x * 0.44);
             float near = 1.0 / (1.0 + dist / 420.0);
             vec2 s = (s1 * mix(0.62, 0.34, near) + s2 * 0.8 + s3 * 0.9 * near) * chop + vS * 1.25;
+            vec3 trail = wakeAt(p); s += trail.yz;
             vec3 N = normalize(vec3(-s.x, 1.0, -s.y));
             /* Waves too small to see still tilt the surface: far water mirrors higher, darker sky. */
             float blur = chop * (0.07 + 0.13 * (1.0 - near));
@@ -423,9 +442,19 @@ export class World {
             /* White caps break on the highest crests, mostly where it blows. */
             float cap = smoothstep(0.6, 0.78, w1.b * 0.3 + w2.b * 0.5 + 0.1 + vCrest * 0.2 + (w3.a - 0.5) * 0.16) * smoothstep(0.3, 0.75, w3.a * 0.6 + w3.b * 0.4) * (gust * 0.32 + uRain * 0.38);
             c = mix(c, uHorizon * 0.8 + uLight * 0.16 * shade, clamp(cap, 0.0, 0.85) * (0.35 + 0.65 * near));
+            /* Churned water: thick white where it is fresh, then lace, then nothing. */
+            float froth = 0.0;
+            if (trail.x > 0.004) {
+              float lace = texture2D(uWaves, p / 13.0 + uTime * 0.011).b * 0.42 + texture2D(uWaves, vec2(-p.y, p.x) / 5.3 - uTime * 0.017).b * 0.38 + (texture2D(uWaves, vec2(p.x * 0.7 - p.y * 0.7, p.x * 0.7 + p.y * 0.7) / 47.0 + uTime * 0.006).b - 0.2) * 0.34;
+              /* Even the wildest water keeps dark holes and streaks between the foam. */
+              float churn = min(trail.x, 0.8);
+              froth = smoothstep(1.0 - churn, 1.14 - churn * 0.6, lace + 0.12);
+              c = mix(c, body * 2.2 + uHorizon * 0.1, clamp(trail.x * 1.4, 0.0, 0.7) * (1.0 - f));
+              c = mix(c, uHorizon * 0.75 + uLight * (0.1 + 0.16 * max(dot(N, uSun), 0.0) + 0.05 * pow(max(dot(-V, uSun), 0.0), 4.0)) * shade, froth * 0.9);
+            }
             c += uFlash * 0.12;
             c = airOver(c, -toEye);
-            gl_FragColor = vec4(clamp(c, 0.0, 64.0), mix(0.7 + 0.3 * f, 1.0, max(max(1.0 - exp(-airDepth(-toEye)), cap), smoothstep(500.0, 2600.0, dist) * 0.6)));
+            gl_FragColor = vec4(clamp(c, 0.0, 64.0), mix(0.7 + 0.3 * f, 1.0, max(max(1.0 - exp(-airDepth(-toEye)), max(cap, froth)), smoothstep(500.0, 2600.0, dist) * 0.6)));
           }`,
       }),
     );
@@ -437,7 +466,7 @@ export class World {
     // Flat cloud cards are enough for the mirror; the main view gets the real, marched ones.
     this.clouds = new Clouds(this.u, FOG_FN);
     this.clouds.mesh.visible = false;
-    this.vapour = new Cloudscape(this.u, coarse ? 30 : 48);
+    this.vapour = new Cloudscape(this.u, detail.cloudSteps);
     this.rain = this.makeRain();
     this.snow = this.makeSnow();
     this.group.add(this.dome, this.ocean, this.seabed, this.clouds.mesh, this.vapour.layer, this.rain, this.snow);
@@ -644,7 +673,7 @@ export class World {
   }
 
   private makeRain(): THREE.LineSegments {
-    const n = 3400;
+    const n = detail.drops;
     const pos = new Float32Array(n * 6);
     for (let i = 0; i < n; i += 1) {
       const p = [hash2(i, 1, 4) * 110, hash2(i, 2, 4) * 80, hash2(i, 3, 4) * 110];
@@ -674,7 +703,7 @@ export class World {
 
   /** Snowflakes: soft dots that tumble on the wind and stretch into streaks once you fly fast. */
   private makeSnow(): THREE.Mesh {
-    const n = 2600;
+    const n = detail.flakes;
     const at = new Float32Array(n * 4).map((_, i) => hash2(i >> 2, i & 3, 9) * [120, 70, 120, 1][i & 3]);
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
@@ -705,12 +734,13 @@ export class World {
     return m;
   }
 
-  private buildTile(tx: number, tz: number): Tile | null {
+  /** Builds one tile of land. It pauses often, so slow devices can spread the work over many frames. */
+  private *buildTile(tx: number, tz: number): Generator<void, Tile | null> {
     const ox = tx * TILE;
     const oz = tz * TILE;
     const step = TILE / SEG;
     const N = SEG + 3; // One extra ring so normals match across tile borders.
-    const { h, gully, top } = tileHeights(ox, oz);
+    const { h, gully, top } = yield* tileHeights(ox, oz);
     if (top < -45 && !roadCrosses(ox, TILE)) return null;
 
     const V = SEG + 1;
@@ -721,6 +751,7 @@ export class World {
     const n = new THREE.Vector3();
     const mix = (a: C3, b: C3, t: number): C3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
     for (let j = 0; j < V; j += 1) {
+      if (j % 12 === 11) yield;
       for (let i = 0; i < V; i += 1) {
         const k = j * V + i;
         const c = (j + 1) * N + i + 1;
@@ -742,6 +773,7 @@ export class World {
       const t = i - (i % 3);
       return pos[idx[t] * 3 + 1] > -46 || pos[idx[t + 1] * 3 + 1] > -46 || pos[idx[t + 2] * 3 + 1] > -46;
     });
+    yield;
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     g.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
@@ -777,6 +809,7 @@ export class World {
       void list.push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(Y, yaw), new THREE.Vector3(sx, sy, sz)));
     if (top > 1) {
       for (let k = 0; k < 3000; k += 1) {
+        if (k % 100 === 99) yield;
         const x = hash2(k, seed, 1) * TILE;
         const z = hash2(k, seed, 2) * TILE;
         const y = at(x, z);
@@ -811,6 +844,7 @@ export class World {
     const bushes: THREE.Matrix4[] = [];
     if (top > 3) {
       for (let k = 0; k < 1300; k += 1) {
+        if (k % 100 === 99) yield;
         const x = hash2(k, seed, 21) * TILE;
         const z = hash2(k, seed, 22) * TILE;
         const y = at(x, z);
@@ -838,18 +872,25 @@ export class World {
       group.add(m);
       return m;
     };
+    yield;
     for (const m of [scatter(spruce, this.spruceGeo, this.treeMat, 0.3), scatter(leafy, this.leafGeo, this.treeMat, 0.4)]) if (m) forests.push(m);
+    yield;
     rocks.sort((a, b) => b.elements[5] - a.elements[5]);
     for (const m of [scatter(rocks, this.boulderGeo, this.boulder), scatter(bushes, this.bushGeo, this.treeMat, 0.5)]) {
       if (!m) continue;
       m.userData.sorted = true;
       fine.push(m);
     }
-    scatter(houses, this.houseGeo, this.houseMat, 0.35);
-    scatter(houses, this.roofGeo, this.steel, 0.4);
-    scatter(houses, this.windowGeo, this.windowMat);
-    scatter(tanks, this.tankGeo, this.steel, 0.25);
+    yield;
+    const built: THREE.Object3D[] = [];
+    for (const m of [
+      scatter(houses, this.houseGeo, this.houseMat, 0.35),
+      scatter(houses, this.roofGeo, this.steel, 0.4),
+      scatter(houses, this.windowGeo, this.windowMat),
+      scatter(tanks, this.tankGeo, this.steel, 0.25),
+    ]) if (m) built.push(m);
 
+    yield;
     const way = roadInTile(ox, oz, TILE, groundHeight);
     if (way) {
       const road = new THREE.Mesh(way.road, this.roadMat);
@@ -857,6 +898,7 @@ export class World {
       group.add(road, deck);
       flat.push(road, deck);
       piers = scatter(way.piers, this.pierGeo, this.concrete);
+      if (piers) built.push(piers);
       scatter(way.lamps, this.streetGeo, this.streetMat);
       const haze = scatter(way.lamps, this.hazeGeo, this.hazeMat);
       if (haze) haze.renderOrder = 3;
@@ -877,12 +919,22 @@ export class World {
       cone.visible = false;
       beam.userData.cone = cone;
       beam.add(cone);
-      tower.add(new THREE.Mesh(this.towerGeo, this.brick), new THREE.Mesh(this.capGeo, this.capMat), bulb, beam);
+      const walls = [new THREE.Mesh(this.towerGeo, this.brick), new THREE.Mesh(this.capGeo, this.capMat)];
+      tower.add(...walls, bulb, beam);
+      built.push(...walls);
       group.add(tower);
       lamp = { beam, phase: hash2(tx, tz, 34) * 6.28 };
     }
+    if (detail.phone) {
+      // Land never moves: only the lighthouse beam needs its place worked out again every frame.
+      group.traverse((o) => {
+        o.updateMatrix();
+        o.matrixAutoUpdate = o === lamp?.beam;
+      });
+      group.updateMatrixWorld(true);
+    }
     this.group.add(group);
-    return { group, lamp, fine, forests, flat, piers, cx: ox + TILE / 2, cz: oz + TILE / 2 };
+    return { group, lamp, fine, forests, built, flat, piers, cx: ox + TILE / 2, cz: oz + TILE / 2 };
   }
 
   private dropTile(t: Tile): void {
@@ -914,10 +966,34 @@ export class World {
         this.tiles.delete(k);
       }
     }
+    if (budget === 1 && detail.build > 0) return this.buildSlowly(cx, cz);
     for (let n = 0; n < budget && this.queue.length > 0; n += 1) {
       const [i, j] = this.queue.shift()!;
-      this.tiles.set(`${i},${j}`, this.buildTile(i, j));
+      if (this.tiles.has(`${i},${j}`)) continue;
+      const work = this.buildTile(i, j);
+      let step = work.next();
+      while (!step.done) step = work.next();
+      this.tiles.set(`${i},${j}`, step.value);
     }
+  }
+
+  /** Works on the next tile for a few milliseconds and goes on with it in the next frame. */
+  private buildSlowly(cx: number, cz: number): void {
+    const until = performance.now() + detail.build;
+    do {
+      if (!this.job) {
+        const next = this.queue.shift();
+        if (!next) return;
+        if (this.tiles.has(`${next[0]},${next[1]}`)) continue;
+        this.job = { i: next[0], j: next[1], work: this.buildTile(next[0], next[1]) };
+      }
+      const { i, j, work } = this.job;
+      const step = work.next();
+      if (!step.done) continue;
+      this.job = null;
+      if (Math.max(Math.abs(i - cx), Math.abs(j - cz)) <= RADIUS + 1 && !this.tiles.has(`${i},${j}`)) this.tiles.set(`${i},${j}`, step.value);
+      else if (step.value) this.dropTile(step.value);
+    } while (performance.now() < until);
   }
 
   /* ------------------------------- Weather ------------------------------ */
@@ -938,14 +1014,38 @@ export class World {
     return this.now;
   }
 
-  /** Height of the water at a point, for things that float on it. */
+  /** Rough water for the boat: higher swell and short chop. Eased in, so the sea never jumps. */
+  public rough = 0;
+
+  private get swell(): number {
+    const calm = this.now.swell;
+    return calm + (Math.max(2.4, Math.min(3.4, calm * 1.4)) - calm) * this.rough;
+  }
+
+  /**
+   * Height of the water at a point, for things that float on it. The waves also carry water
+   * sideways, so this first finds the bit of sea that has been pushed to this very place.
+   */
   public seaHeight(x: number, z: number, time: number): number {
-    let y = 0;
-    for (const [dx, dz, len, part] of SWELL) {
-      const k = (Math.PI * 2) / len;
-      y += Math.sin((dx * x + dz * z) * k - Math.sqrt(9.81 * k) * time) * part;
+    const a = this.swell;
+    let [px, pz, y] = [x, z, 0];
+    for (let turn = 0; turn < 3; turn += 1) {
+      let [ox, oz] = [0, 0];
+      y = 0;
+      for (let i = 0; i <= SWELL.length; i += 1) {
+        const [dx, dz, len, part] = SWELL[i] ?? CHOP;
+        const h = i < SWELL.length ? part * a : part * a * this.rough;
+        const k = (Math.PI * 2) / len;
+        const t = (dx * px + dz * pz) * k - Math.sqrt(9.81 * k) * time;
+        const c = Math.cos(t) * h * STEEP;
+        y += Math.sin(t) * h;
+        ox += dx * c;
+        oz += dz * c;
+      }
+      px = x - ox;
+      pz = z - oz;
     }
-    return y * this.now.swell;
+    return y;
   }
 
   /** Forces the rain on, so its shader can be built before the first storm. */
@@ -982,7 +1082,6 @@ export class World {
     this.u.uFlakes.value = l.flakes;
     this.u.uCover.value = l.cover;
     this.u.uCloudY.value = l.cloudY;
-    this.u.uSwell.value = l.swell;
     for (let i = 0; i < this.lut.length; i += 1) this.lut[i] += (this.skyGoal.lut[i] - this.lut[i]) * t;
     writeSky(this.skyTex, this.lut);
     const sun = this.u.uSun.value as THREE.Vector3;
@@ -1018,6 +1117,8 @@ export class World {
     } else this.drift = 0;
     this.flash = Math.max(0, this.flash - dt * 3.4);
     this.u.uTime.value = time;
+    this.u.uSwell.value = this.swell;
+    this.u.uChop.value = this.rough;
     // How fast the camera itself moves decides how the rain streaks.
     if (dt > 0) {
       const rush = this.u.uRush.value as THREE.Vector3;
@@ -1041,11 +1142,12 @@ export class World {
       if (t.lamp) t.lamp.beam.rotation.y = time * 0.5 + t.lamp.phase;
       const d = Math.max(Math.abs(t.cx - eye.x), Math.abs(t.cz - eye.z));
       for (const o of t.fine) {
-        o.visible = d < 1450;
+        o.visible = d < detail.fine;
         // Rocks are sorted by size: far away only the big ones matter.
-        if (o.userData.sorted) (o as THREE.InstancedMesh).count = Math.ceil((o as THREE.InstancedMesh).instanceMatrix.count * (d < 800 ? 1 : 0.35));
+        if (o.userData.sorted) (o as THREE.InstancedMesh).count = Math.ceil((o as THREE.InstancedMesh).instanceMatrix.count * (d < detail.fineNear ? 1 : 0.35) * this.lush);
       }
-      for (const f of t.forests) f.count = Math.ceil(f.instanceMatrix.count * (d < 1300 ? 1 : d < 2300 ? 0.6 : 0.32));
+      if (detail.phone) for (const o of t.built) o.visible = d < detail.built;
+      for (const f of t.forests) f.count = Math.ceil(f.instanceMatrix.count * detail.woods[d < detail.trees[0] ? 0 : d < detail.trees[1] ? 1 : 2] * this.lush);
     }
   }
 
@@ -1056,10 +1158,12 @@ export class World {
     const eye = camera.position;
     for (const t of this.tiles.values()) {
       if (!t) continue;
-      const far = Math.max(Math.abs(t.cx - eye.x), Math.abs(t.cz - eye.z)) > 1300;
+      const d = Math.max(Math.abs(t.cx - eye.x), Math.abs(t.cz - eye.z));
+      const far = d > detail.mirrorFar;
+      if (d > detail.builtMirror) for (const o of t.built) if (o.visible && o !== t.piers) off.push(o);
       for (const o of far ? [...t.flat, ...t.fine, ...t.forests] : t.flat) if (o.visible) off.push(o);
       // Close to the road its own pillars would stand in the way of what it mirrors.
-      if (eye.y < 40 && t.piers) off.push(t.piers);
+      if ((eye.y < 40 || d > detail.builtMirror) && t.piers?.visible) off.push(t.piers);
       const cone = t.lamp?.beam.userData.cone as THREE.Object3D | undefined;
       if (cone) cones.push(cone);
     }
@@ -1125,6 +1229,8 @@ export class World {
     this.skyTex.dispose();
     (this.u.uWaves.value as THREE.Texture).dispose();
     this.mirror.dispose();
+    this.wake.dispose();
+    this.horizon.dispose();
     this.treeMat.map?.dispose();
     for (const p of Object.values(this.surf)) for (const t of [p.map, p.packed, p.normal, p.orm]) t.dispose();
     for (const d of [this.boulder, this.boulderGeo, this.spruceGeo, this.leafGeo, this.bushGeo, this.roofGeo, this.steel, this.tankGeo, this.roadMat, this.railGeo, this.postGeo, this.pierGeo, this.concrete, this.streetGeo, this.streetMat, this.hazeGeo, this.hazeMat, ...this.carMats]) d.dispose();

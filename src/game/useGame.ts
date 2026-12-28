@@ -240,6 +240,9 @@ export interface GameActions {
   nightVision: () => void;
   droneOrder: () => void;
   gun: (on: boolean) => void;
+  /** Touch controls: whether they are on screen, and the thumb stick, -1 to 1 each way or null when let go. */
+  pad: (on: boolean) => void;
+  steer: (x: number | null, y?: number) => void;
 }
 
 export interface GameController {
@@ -427,6 +430,8 @@ export function useGame(): GameController {
       nightVision: () => flight((game) => game.toggleNight()),
       droneOrder: () => flight((game) => game.nextDroneOrder()),
       gun: (on: boolean) => flight((game) => game.holdGun(on)),
+      pad: (on: boolean) => flight((game) => game.setPad(on)),
+      steer: (x: number | null, y = 0) => flight((game) => game.thumb(x, y)),
       turnJet: (dx: number, dy: number) => flight((game) => game.turnShowcase(dx, dy)),
       throttle: (v: number) => flight((game) => game.setThrottle(v)),
       pickMissile: (i: number) => flight((game) => game.pickMissile(i)),

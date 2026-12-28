@@ -123,16 +123,20 @@ export function groundHeight(x: number, z: number): number {
   return finish(x, z, erode(x, z, h, (rawHeight(x + STEP, z) - h) / STEP, (rawHeight(x, z + STEP) - h) / STEP));
 }
 
-/** All heights of one tile with a ring around it, and its gullies: the same values as groundHeight, three times faster. */
-export function tileHeights(ox: number, oz: number): { h: Float32Array; gully: Float32Array; top: number } {
+/** All heights of one tile with a ring around it, and its gullies: the same values as groundHeight, three times faster. Pauses every few rows. */
+export function* tileHeights(ox: number, oz: number): Generator<void, { h: Float32Array; gully: Float32Array; top: number }> {
   const N = SEG + 3;
   const M = N + 1;
   const raw = new Float32Array(M * M);
-  for (let j = 0; j < M; j += 1) for (let i = 0; i < M; i += 1) raw[j * M + i] = rawHeight(ox + (i - 1) * STEP, oz + (j - 1) * STEP);
+  for (let j = 0; j < M; j += 1) {
+    if (j % 4 === 3) yield;
+    for (let i = 0; i < M; i += 1) raw[j * M + i] = rawHeight(ox + (i - 1) * STEP, oz + (j - 1) * STEP);
+  }
   const h = new Float32Array(N * N);
   const gully = new Float32Array(N * N);
   let top = -99;
   for (let j = 0; j < N; j += 1) {
+    if (j % 3 === 2) yield;
     for (let i = 0; i < N; i += 1) {
       const [x, z, k] = [ox + (i - 1) * STEP, oz + (j - 1) * STEP, j * M + i];
       const y = raw[k];

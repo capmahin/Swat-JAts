@@ -1,8 +1,9 @@
 /** Aircraft, monsters and props, all built from code. Aircraft point down -Z. */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { SHIP_COLORS } from "../game/vector";
+import { BOAT, SHIP_COLORS } from "../game/vector";
 import { buildJet, type JetParts } from "./airframes";
+import { buildBoat, disposeBoat, type BoatRig } from "./boat";
 import { numberTexture, type Surface } from "./textures";
 
 type Ring = { z: number; w: number; h: number; y?: number; x?: number; e?: number };
@@ -126,6 +127,8 @@ export interface Craft {
   tips: THREE.Vector3[];
   /** Nose to tail, in metres. */
   length: number;
+  /** Set when it is a boat and not a jet. */
+  boat?: BoatRig;
 }
 
 interface Parts {
@@ -278,6 +281,7 @@ export class Hangar {
     private readonly clean: Surface,
     private readonly rusty: Surface,
     private readonly noise: THREE.Texture,
+    private readonly world: Record<string, THREE.IUniform>,
   ) {
     this.flameGeo = new THREE.CylinderGeometry(0.42, 0.05, 1, 14, 1, true).rotateX(-Math.PI / 2).translate(0, 0, 0.5);
   }
@@ -368,6 +372,10 @@ export class Hangar {
 
   public player(jet: number, color: number): Craft {
     const way = SHIP_COLORS[Math.max(0, Math.min(SHIP_COLORS.length - 1, color))];
+    if (jet === BOAT) {
+      const b = buildBoat(way.trim, color, this.world, (key, make) => this.mat(key, make));
+      return { root: b.root, flames: b.pipes.map((at) => this.flame(b.root, new THREE.Vector3(...at), 0.4, 0.4, "#5aa8ff")), tips: b.tips, length: b.length, boat: b.rig };
+    }
     let p = this.jets.get(jet);
     if (!p) this.jets.set(jet, (p = buildJet(jet)));
     const [base, stripe, edge, lip] = way.trim;
@@ -413,5 +421,6 @@ export class Hangar {
     this.number.dispose();
     for (const m of this.mats.values()) m.dispose();
     this.flameGeo.dispose();
+    disposeBoat();
   }
 }

@@ -28,6 +28,7 @@ export type SfxName =
   | "static"
   | "ghost"
   | "storm"
+  | "splash"
   | "start"
   | "ui";
 
@@ -65,6 +66,7 @@ const THROTTLE: Partial<Record<SfxName, number>> = {
   static: 240,
   ghost: 500,
   storm: 900,
+  splash: 160,
 };
 
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
@@ -659,6 +661,12 @@ export class Sfx {
       case "storm":
         // Thunder from miles off: no crack, only the roll.
         for (let i = 0; i < 4; i += 1) this.layer({ buf: this.rumbleBuf, dur: 1.9, gain: 0.55 - i * 0.09, f: [230 - i * 30, 60], attack: 0.3 + Math.random() * 0.2, when: 0.3 + i * 0.6 + Math.random() * 0.3, pan: (Math.random() - 0.5) * 1.4, wet: 0.7 });
+        break;
+      case "splash":
+        // A heavy slap on the water, then the spray raining down.
+        this.tone("sine", 96 * p, 36, 0.22, 0.45, 0, pan);
+        this.layer({ buf: this.noiseBuf, dur: 0.9, gain: 0.5, f: [2600 * p, 420], attack: 0.006, pan, wet: 0.2 });
+        this.layer({ buf: this.noiseBuf, dur: 1.3, gain: 0.16, f: [6200, 2400], kind: "highpass", attack: 0.16, when: 0.08, pan, wet: 0.25 });
         break;
       case "start":
         this.tone("triangle", 330, 440, 0.12, 0.05, 0, pan);

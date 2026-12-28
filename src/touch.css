@@ -1,0 +1,376 @@
+/*
+ * Touch controls for phones and tablets. One unit (1em on .pad) follows the size of the
+ * screen, so the thumbs find everything in the same place on every phone.
+ */
+.is-touch {
+  --notch-l: env(safe-area-inset-left, 0px);
+  --notch-r: env(safe-area-inset-right, 0px);
+  --notch-b: env(safe-area-inset-bottom, 0px);
+  --unit: clamp(12px, min(2.05vw, 4.35vh), 22px);
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+@media (orientation: portrait) {
+  .is-touch { --unit: clamp(12px, 3.7vw, 22px); }
+}
+
+/* Blurring what lies behind a button costs a phone more than drawing the button. */
+.is-touch .icon-btn,
+.is-touch .weapon-btn,
+.is-touch .story-overlay,
+.is-touch .ending-overlay,
+.is-touch .input-touch,
+.is-touch .comms-toast > div { backdrop-filter: none; }
+
+.is-touch .topbar {
+  padding-left: max(0.75rem, var(--notch-l));
+  padding-right: max(0.75rem, var(--notch-r));
+}
+.is-touch .mn {
+  padding-left: max(18px, calc(var(--notch-l) + 6px));
+  padding-right: max(18px, calc(var(--notch-r) + 6px));
+}
+
+.pad {
+  --ink: #12070c;
+  --bone: #fff6ea;
+  --gold: #ffd52e;
+  --glass: rgba(12, 14, 24, 0.62);
+  --rim: rgba(255, 246, 234, 0.34);
+  position: absolute;
+  inset: 0;
+  z-index: 21;
+  pointer-events: none;
+  font-family: "Saira Variable", system-ui, sans-serif;
+  font-size: var(--unit);
+  color: var(--bone);
+}
+.pad.is-pit {
+  --glass: rgba(3, 20, 9, 0.66);
+  --rim: rgba(125, 255, 155, 0.42);
+}
+.pad button {
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+}
+.pad button:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+
+/* ------------------------------ Steering ------------------------------ */
+
+.pad-zone {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 44%;
+  height: 66%;
+  pointer-events: auto;
+  touch-action: none;
+}
+.pad-stick {
+  --x: 0;
+  --y: 0;
+  position: absolute;
+  left: calc(var(--notch-l) + 1.5em);
+  top: calc(100% - 9.7em - var(--notch-b) * 0.5);
+  width: 8.4em;
+  height: 8.4em;
+  overflow: hidden;
+  border: 0.16em solid var(--rim);
+  border-radius: 50%;
+  background: rgba(12, 14, 24, 0.34);
+  opacity: 0.82;
+}
+.pad.is-pit .pad-stick { background: rgba(3, 20, 9, 0.4); }
+.pad-stick.is-held { border-color: var(--gold); opacity: 1; }
+
+/* A small artificial horizon: it banks and sinks as the jet does. */
+.pad-horizon {
+  position: absolute;
+  inset: -30%;
+  background: linear-gradient(rgba(125, 200, 255, 0.2) calc(50% - 1px), rgba(255, 246, 234, 0.55) calc(50% - 1px), rgba(255, 246, 234, 0.55) calc(50% + 1px), rgba(120, 60, 30, 0.22) calc(50% + 1px));
+  transform: rotate(calc(var(--x) * -24deg)) translateY(calc(var(--y) * 1.5em));
+}
+.pad-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  width: 3.7em;
+  height: 3.7em;
+  place-items: center;
+  border: 0.16em solid var(--ink);
+  border-radius: 50%;
+  background: var(--bone);
+  color: var(--ink);
+  transform: translate(calc(-50% + var(--x) * 2.2em), calc(-50% - var(--y) * 2.2em));
+}
+.pad-stick.is-held .pad-knob { background: var(--gold); }
+.pad-knob svg { width: 2.7em; height: 2.7em; transform: rotate(calc(var(--x) * 32deg)); }
+
+/* ------------------------------ Right hand ------------------------------ */
+
+.pad-right {
+  position: absolute;
+  right: calc(var(--notch-r) + 0.9em);
+  bottom: calc(0.8em + var(--notch-b) * 0.5);
+  width: 13.4em;
+  height: 14.6em;
+}
+.pad-btn,
+.pad-fire {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  padding: 0;
+  border-radius: 50%;
+  line-height: 1;
+}
+/* The rim is the gauge: it closes clockwise while a weapon reloads. */
+.pad-btn {
+  --c: var(--bone);
+  width: 3.2em;
+  height: 3.2em;
+  background:
+    radial-gradient(closest-side, var(--glass) calc(100% - 0.2em), transparent calc(100% - 0.19em)),
+    conic-gradient(var(--c) calc(var(--v) * 1turn), rgba(255, 246, 234, 0.2) 0);
+  color: rgba(255, 246, 234, 0.55);
+}
+.pad-btn svg { width: 1.6em; height: 1.6em; }
+.pad-btn span {
+  font-size: max(0.68em, 10.5px);
+  font-weight: 650;
+  text-shadow: 0 1px 2px #000, 0 0 5px #000;
+}
+.pad-btn.is-ready { color: var(--c); }
+.pad-btn.is-ready span { color: var(--bone); }
+.pad-btn:active,
+.pad-fire:active { transform: scale(0.93); }
+
+.pad-special svg { margin-top: -0.25em; }
+.pad-special span { position: absolute; bottom: -0.2em; }
+.pad-special.is-scatter { --c: #ff9a4a; right: 9.3em; bottom: 5.5em; }
+.pad-special.is-nova { --c: #7df9ff; right: 5.75em; bottom: 6.9em; }
+.pad-special.is-barrage { --c: #ff7a6c; right: 8.6em; bottom: 9.4em; }
+.pad-special.is-thunder { --c: #b9a2ff; right: 4.9em; bottom: 10.8em; }
+
+.pad-nitro { --c: #5cc8ff; --v: 1; right: 0.7em; bottom: 6.6em; width: 4em; height: 4em; }
+.pad-nitro.is-on { --c: #ff9a3a; color: #ff9a3a; background-color: rgba(255, 120, 20, 0.28); }
+.pad-brake { --c: #ffb0a0; --v: 1; right: 0.8em; bottom: 11.3em; }
+.pad-brake svg { width: 1.35em; height: 1.35em; }
+
+.pad-missile { right: 6.9em; bottom: 0; width: 4.5em; height: 4.5em; }
+.pad-missile svg { width: 3em; height: 1em; margin-bottom: 0.35em; transform: rotate(-24deg); }
+.pad-missile.is-ready { background: radial-gradient(closest-side, color-mix(in srgb, var(--c) 34%, rgba(12, 14, 24, 0.75)) calc(100% - 0.2em), transparent calc(100% - 0.19em)), var(--c); }
+.pad-missile.is-locked.is-ready { box-shadow: 0 0 0 0.28em rgba(255, 58, 76, 0.75); }
+
+/* The one loud thing on the screen: the red of the title, inked, filling with gold while it charges. */
+.pad-fire {
+  right: 0;
+  bottom: 0;
+  width: 6.1em;
+  height: 6.1em;
+  border: 0.18em solid var(--ink);
+  background:
+    radial-gradient(closest-side, #e2262f 0, #a3182a calc(100% - 0.52em), var(--ink) calc(100% - 0.5em), var(--ink) calc(100% - 0.4em), transparent calc(100% - 0.39em)),
+    conic-gradient(var(--gold) calc(var(--v) * 1turn), #4a0d18 0);
+  color: var(--bone);
+}
+.pad-fire span { font-size: 1.5em; font-weight: 800; transform: skewX(-8deg); }
+.pad-fire.is-full {
+  background: radial-gradient(closest-side, #fff0a0 0, var(--gold) calc(100% - 0.52em), var(--ink) calc(100% - 0.5em), var(--ink) calc(100% - 0.4em), transparent calc(100% - 0.39em)), var(--gold);
+  color: var(--ink);
+}
+.pad-fire.is-full span { font-size: 1.25em; }
+
+.pad-autos {
+  position: absolute;
+  left: calc(max(0.75rem, var(--notch-l)) + 84px);
+  top: 92px;
+  display: grid;
+  gap: 6px;
+}
+.pad-autos button {
+  height: 32px;
+  padding: 0 0.7em;
+  border: 1.5px solid var(--rim);
+  background: var(--glass);
+  color: rgba(255, 246, 234, 0.78);
+  font-size: 13px;
+  font-weight: 650;
+}
+.pad-autos button.is-on { border-color: var(--gold); background: var(--gold); color: var(--ink); }
+
+/* ----------------------- The rest of the HUD makes room ----------------------- */
+
+.is-pad .pad-off,
+.is-pad .hud-charge,
+.is-pad .hud-kind { display: none; }
+.is-touch .key-tip { display: none; }
+.is-pad .arena > header { background: none; }
+.is-pad .topbar { justify-content: flex-end; }
+.is-pad .hud-bar {
+  padding: 0.55rem max(0.9rem, var(--notch-r)) 0 max(0.9rem, var(--notch-l));
+}
+.is-pad .hud-bar > div { justify-content: space-between; }
+.is-pad .hud-goal { position: absolute; left: 50%; transform: translateX(-50%); }
+.is-pad .hud-bar > div > :last-child { padding-top: 2.9rem; }
+.is-pad .radar {
+  left: max(0.75rem, var(--notch-l));
+  top: 86px;
+  bottom: auto;
+}
+.is-pad .radar p { display: none; }
+
+.is-pad .missile-menu {
+  left: 50%;
+  bottom: calc(0.7rem + var(--notch-b) * 0.5);
+  flex-direction: row;
+  gap: calc(var(--unit) * 0.28);
+  transform: translateX(-50%);
+}
+.is-pad .missile-card {
+  width: calc(var(--unit) * 3.6);
+  height: calc(var(--unit) * 3.3);
+  padding-bottom: 0.25rem;
+}
+.is-pad .missile-key { display: none; }
+.is-pad .missile-name { font-size: max(calc(var(--unit) * 0.68), 10.5px); }
+
+.pad-hint {
+  position: absolute;
+  inset: auto 0 calc(var(--unit) * 4.9);
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  gap: 1.2em;
+  color: #fff6ea;
+  font: 600 13.5px "Saira Variable", system-ui, sans-serif;
+  text-shadow: 0 1px 2px #000, 0 0 8px #000;
+  pointer-events: none;
+}
+
+.is-pad .comms-toast,
+.is-pad .comms-toast.is-inside { top: 3.1rem; bottom: auto; padding-inline: 0; }
+.is-pad .comms-toast > div,
+.is-pad .comms-toast.is-inside > div {
+  max-width: min(27rem, 50vw);
+  padding: 0.25rem 0.55rem;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  line-height: 1.35;
+}
+.is-pad .comms-toast.is-inside { top: 4.4rem; }
+.is-pad .comms-toast.is-inside > div { max-width: min(27rem, calc(100vw - 25.2rem - var(--notch-l) - var(--notch-r))); }
+
+/* Cockpit: instruments up on the left, missiles along the bottom, triggers under the thumb. */
+.pit.has-pad .pit-side { top: 0.5rem; }
+.pit.has-pad .pit-left { left: max(0.6rem, var(--notch-l)); }
+.pit.has-pad .pit-right { top: 3.3rem; right: max(0.6rem, var(--notch-r)); bottom: auto; }
+.pit.has-pad .pit-keys { display: grid; grid-column: 1 / -1; grid-template-columns: 1fr 1fr; }
+@media (orientation: landscape) and (max-height: 560px) {
+  .pit.has-pad { font-size: 0.58rem; }
+  .pit.has-pad .pit-left { display: grid; grid-template-columns: 4.6rem 1fr; align-items: start; gap: 0.3rem; width: 11.6rem; }
+  .pit.has-pad .pit-facts { padding: 0.15rem 0.35rem; }
+  .pit.has-pad .pit-facts .is-double { display: none; }
+  .pit.has-pad .pit-key { min-height: 2rem; padding: 0 0.3rem; }
+  .pit.has-pad .pit-right { width: 10.4rem; }
+}
+.pit.has-pad .pit-goal { max-width: 15rem; margin-inline: auto; }
+.pit.has-pad .pit-rack {
+  position: fixed;
+  left: 50%;
+  bottom: calc(0.6rem + var(--notch-b) * 0.5);
+  display: flex;
+  flex-direction: row;
+  gap: 0.3rem;
+  transform: translateX(-50%);
+}
+.pit.has-pad .pit-rack button {
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.2rem;
+  width: calc(var(--unit) * 3.3);
+  height: calc(var(--unit) * 2.4);
+  padding: 0;
+}
+.pit.has-pad .pit-rack svg { width: 60%; }
+
+/* Very small phones: the switches go under the radar, and radio messages keep off the sight. */
+@media (orientation: landscape) and (max-width: 640px) {
+  .is-pad .pad-autos { left: max(0.75rem, var(--notch-l)); top: 146px; grid-auto-flow: column; gap: 4px; }
+  .is-pad .pad-autos button { height: 30px; padding: 0 0.4em; font-size: 12px; }
+  .is-pad .comms-toast.is-inside { top: 4.9rem; justify-content: flex-end; padding-right: max(0.6rem, var(--notch-r)); }
+  .is-pad .comms-toast.is-inside > div { max-width: calc(100vw - 13.4rem - var(--notch-l) - var(--notch-r)); }
+}
+
+/* Phones held upright: the row of missiles moves above the thumbs. */
+@media (orientation: portrait) {
+  .is-pad .missile-menu { bottom: calc(var(--unit) * 16.2); }
+  .is-pad .pad-hint { bottom: calc(var(--unit) * 20.4); flex-direction: column; align-items: center; gap: 0.1em; }
+  .is-pad .comms-toast, .is-pad .comms-toast.is-inside { top: 11.6rem; }
+  .is-pad .comms-toast > div { max-width: 92vw; }
+  .is-pad .comms-toast.is-inside { top: 6rem; padding-left: 6.8rem; }
+  .is-pad .comms-toast.is-inside > div { max-width: 15.5rem; }
+  .is-pad .hud-bar { padding-top: 3.4rem; }
+  .is-pad .hud-bar > div > :last-child { padding-top: 0; }
+  .is-pad .radar, .is-pad .pad-autos { top: 9.2rem; }
+  .pad-zone { width: 47%; height: 42%; }
+  .pad-stick { left: 0.9em; }
+  .pit.has-pad .pit-side { top: 3.3rem; }
+  .pit.has-pad .pit-goal { top: 3.3rem; }
+  .pit.has-pad .pit-keys { grid-template-columns: 1fr; }
+  .pit.has-pad .pit-rack { bottom: calc(var(--unit) * 16.2); }
+}
+
+/* ------------------------------ Turn the phone ------------------------------ */
+
+.turn {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 18px;
+  padding: 24px;
+  background: linear-gradient(#5b1230, #a3182a 46%, #ff8a2e);
+  color: #fff6ea;
+  font-family: "Saira Variable", system-ui, sans-serif;
+  text-align: center;
+}
+.turn-phone {
+  display: grid;
+  width: 104px;
+  height: 188px;
+  place-items: center;
+  border: 7px solid #12070c;
+  border-radius: 20px;
+  background: linear-gradient(#ffb43a, #ff7a2a);
+  color: #12070c;
+  animation: turn-phone 2.6s cubic-bezier(0.6, 0, 0.2, 1) infinite;
+}
+.turn-phone svg { width: 74px; }
+@keyframes turn-phone {
+  0%, 18% { transform: rotate(0); }
+  50%, 88% { transform: rotate(-90deg); }
+  100% { transform: rotate(0); }
+}
+.turn h2 { max-width: 11em; font-size: 30px; font-weight: 800; line-height: 1.05; }
+.turn p { max-width: 34ch; font-size: 16px; line-height: 1.4; }
+.turn button {
+  height: 48px;
+  padding: 0 26px;
+  border: 3px solid #12070c;
+  background: #ffd52e;
+  color: #12070c;
+  font-size: 17px;
+  font-weight: 700;
+}
+@media (prefers-reduced-motion: reduce) {
+  .turn-phone { animation: none; transform: rotate(-90deg); }
+}

@@ -27,11 +27,11 @@ Page to submit: https://developer.crazygames.com/
 
 **Description**
 
-> Fly a night-patrol jet over a stormy sea of islands. Dogfight enemy jets, pick from five missiles and ride along with the missile camera to the hit. Every sector ends with a giant monster: it may rise from the sea, hunt in the clouds or leap between mountains. Choose from eight jets, buy upgrades, call in support drones, and fly from outside or from a working cockpit.
+> Fly a night-patrol jet over a stormy sea of islands. Dogfight enemy jets, pick from five missiles and ride along with the missile camera to the hit. Or take the armed speedboat: it leaps off the waves and hunts sea monsters at sunset. Every sector ends with a giant monster: it may rise from the sea, hunt in the clouds or leap between mountains. Choose from eight jets, buy upgrades, call in support drones, and fly from outside or from a working cockpit.
 
 **Controls**
 
-> Mouse: fly and aim. Left button or Space: hold to fire, release a full ring for a power missile. Right button: lock a target. Wheel, Shift and X: speed. WASD or arrow keys also fly the jet. 1 to 5: choose a missile, F: fire it. M, N, B, V: special weapons. C: cockpit. J: weather. P: pause. Touch: drag to fly, hold to fire.
+> Mouse: fly and aim. Left button or Space: hold to fire, release a full ring for a power missile. Right button: lock a target. Wheel, Shift and X: speed. WASD or arrow keys also fly the jet. In the speedboat, A and D steer, W is full throttle, S slows down and the turret aims with the mouse. 1 to 5: choose a missile, F: fire it. M, N, B, V: special weapons. C: cockpit. J: weather. P: pause. Touch: left thumb steers, hold Fire and let go when it is full, tap Missile, Nitro and the special weapons.
 
 ## How this edition differs from Swat Jats
 

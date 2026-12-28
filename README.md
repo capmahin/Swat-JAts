@@ -14,8 +14,7 @@
 
 ## Full-window playfield
 
-The game fills your whole browser window in whatever orientation it is in — portrait on phones,
-wide landscape on desktops and tablets — and the enemy waves, boss arenas and ship scale adapt to fit.
+The game fills your whole browser window in whatever shape it has, and the enemy waves, boss arenas and ship scale adapt to fit.
 Press the **Fullscreen** button (top-right, next to the mission log) or F11 for distraction-free play.
 The mission log (book icon) now holds the story, the field guide, the M/N/B specials and the full control list.
 
@@ -26,7 +25,8 @@ Fully synthesized in your browser — no audio files. The menu plays "Night Claw
 ## How to play
 
 - Fly with the **mouse**: the jet turns toward the cursor and the guns aim there. **Right-click** an enemy to lock it, use the **wheel** for speed
-- Or fly with **WASD** / **arrow keys**. W climbs, S dives (touch: drag a finger)
+- Or fly with **WASD** / **arrow keys**. W climbs, S dives
+- On a **phone**: see "On a phone" below
 - **Nitro**: hold **Shift**. Fire bursts from the engines for about 4.5 seconds, then the tank refills by itself in about 6. **X** brakes
 - **Cockpit**: press **C** to sit in the pilot's seat, **C** again to go back outside. The dials and screens are live, and every button on the side panels works
   - **T** auto pilot (steer yourself at any time to take over) · **Y** auto shot · **H** night vision · round **Gun** button (hold) and red **Missile** button
@@ -38,12 +38,35 @@ Fully synthesized in your browser — no audio files. The menu plays "Night Claw
 - Homing missiles: keep a target near the crosshair until LOCK, they launch by themselves
 - Drone orders (formation, hunt, guard): **Q**
 - Classic 2D version: add `?classic` to the address
-- Fire: hold the **left mouse button** or **Space** (touch: hold). Keep holding until the ring is full, then release for a **power missile**: one hit destroys any jet, and bosses lose a big piece
+- Fire: hold the **left mouse button** or **Space**. Keep holding until the ring is full, then release for a **power missile**: one hit destroys any jet, and bosses lose a big piece
 - **M** scatter cannon · **N** nova pulse · **B** rocket barrage · **V** thunderstrike (orbital lightning) — or tap the weapon buttons on screen
 - **Support drones**: every level-up launches one, up to three. They fly in formation, hunt ahead of you or shoot down incoming fire, whichever you order. From Sector 02 you always have at least one
 - **P** / **Esc** pause · **Enter** start or retry · book icon opens the mission log
 
 Each sector is a wave of hostile jets (Hornets, Lances, Widows, Splinters, Bastions, plus the Choir's own Wasp and Marauder jets) with bats and sea serpents among them, followed by a monster boss: Brinespine, Gloommaw and others rise from the sea, Nightfang hunts in the clouds, Grimhowl and Rotjaw leap from mountain to mountain, and the Horned Titan wades in from the deep. Cantor-01 waits in sector 10. Every boss you defeat ranks you up and drops salvage (PWR, MSL, LAS, FIX, SHD). Eight airframes are in the hangar — SJ-1 Night Claw, KF-3 Kestrel, F-22 Raptor, F-16 Viper, J-10 Dragon, NX-7 Batwing, Su-27 Flanker and Rafale — each with its own speed, laser style and strengths, plus six liveries (including Onyx).
+
+### The speedboat
+
+Pick **SB-1 Riptide**, the last one in the hangar strip on the start screen.
+
+- **A / D** steer, or the mouse: the boat turns toward the cursor. **W** is full throttle, **S** or **X** slows down, **Shift** is nitro.
+- The gun turret follows the mouse. Without a mouse it finds its own target.
+- The boat really leaps off the waves. A leap of more than 4.6 meters gives points.
+- **C** goes to the helm, with the wheel and four working gauges.
+- Out here you meet the **Razorfin**, a reef hunter that jumps over the boat, and most of the bosses are sea monsters.
+
+### On a phone
+
+Hold the phone sideways. Android phones turn the game by themselves when you start; iPhones show a "Turn your phone sideways" screen (or choose **Play upright**).
+
+- **Left thumb**: put it anywhere on the left side and move it to steer
+- **Fire**: hold it, let go when the ring is full for a power missile
+- **Missile** fires the chosen missile; tap a card at the bottom to choose another
+- **Nitro**: hold it, or tap it to keep it on. **Brake**: hold it
+- **Scatter**, **Nova**, **Barrage** and **Thunder** have their own buttons; the colored rim closes while they reload
+- **Auto fly** and **Auto shot** take over steering or shooting
+
+Phones draw the same world with lighter settings, and the picture gets a little softer or sharper by itself to stay smooth. These settings are in `src/game3d/detail.ts`. Computers are not affected.
 
 ## If something does not load
 
@@ -71,6 +94,9 @@ Everything is generated in code when the game starts; no image or model files ar
 - **Volumetric light**: lighthouse beams and sun shafts are marched through mist against the scene depth (`volumetric.ts`).
 - **Menu, cover and icon**: the start screen is a flight through the game's own world, with another weather each time round, and with its fractal mountains, trees, sea, volumetric clouds, god rays, smoke particles and wingtip vortices. `poster.ts` places the title, the five missiles and two drones around the chosen jet and takes a picture of the same world as wallpaper for the other menus. The lettering is drawn from code (`logo.ts`). `tools/cover-art.ts` photographs `cover.webp` and `cover-tall.webp` in the game itself, and `tools/cover.ts` draws the icon.
 - **Terrain**: ridged fractal mountains, worn by a simulated erosion pass, with bare rock on the cliffs (`terrain.ts`).
+- **Speedboat**: a stack of boxes rounded by Catmull-Clark subdivision (`subdivide.ts`, `boat.ts`; the start screen shows it happen). Every pixel of the varnish sends out a ray that finds sky, clouds, sun, coast, waves or the boat itself (`varnish.ts`).
+- **Open sea**: Gerstner waves, and a map of foam and ridges that hulls and monsters leave behind (`world.ts`, `wake.ts`). Buoyancy pushes on many points of the hull, so it climbs, leaps and lands (`buoyancy.ts`). Spray is made of particles lit by the sunset (`surf.ts`, `effects.ts`).
+- **Sea monsters** use the same things: ray traced wet skin, spray, foam, and they rock in the waves. `monsters.ts`, `razorfin.ts`
 - **Sea, air and clouds**: a wave shader, light scattering with haze in the valleys (`atmosphere.ts`), and clouds you can fly through (`cloudscape.ts`).
 - **Monsters and cockpit**: grown from code, with bones, jaws and wings (`monsters.ts`), and a cockpit with dials, live screens, a gunsight glass and rain or frost on the canopy (`cockpit.ts`, `components/cockpit.tsx`).
 - **Weather**: seven skies with their own light, clouds, haze, waves and film grade. Snow covers mountains, trees and roads, and flakes, rain and lightning come and go with it (`world.ts`).

@@ -6,9 +6,10 @@
  */
 import * as THREE from "three";
 import { hash2 } from "./textures";
+import { TRACE_FN, traceUniforms, WET } from "./varnish";
 
 type V = readonly [number, number, number];
-export type MonsterKind = "brine" | "nightfang" | "titan" | "gloommaw" | "grimhowl" | "rotjaw" | "bat" | "serpent";
+export type MonsterKind = "brine" | "nightfang" | "titan" | "gloommaw" | "grimhowl" | "rotjaw" | "bat" | "serpent" | "razorfin";
 export type Home = "sea" | "mountain" | "sky";
 
 export interface MonsterSpec {
@@ -36,11 +37,14 @@ export const MONSTERS: Record<MonsterKind, MonsterSpec> = {
   rotjaw: { name: "ROTJAW", model: "SPORE BEAST", home: "mountain", size: 0.85, r: 62, skin: "#4c4058", belly: "#7a5668", bone: "#b9ab7c", glow: "#b0ff4a", eye: "#e07aff" },
   bat: { name: "GLOOM BAT", model: "SWARM", home: "sky", size: 0.2, r: 70, skin: "#54424c", belly: "#80625f", bone: "#d8c7a4", glow: "#ff5a3a", eye: "#ff3a22", wing: "#7c4a48" },
   serpent: { name: "TIDE SERPENT", model: "SEA MONSTER", home: "sea", size: 1, r: 17, skin: "#28555a", belly: "#9a9670", bone: "#5f9f8f", glow: "#5affd0", eye: "#fff06a" },
+  razorfin: { name: "RAZORFIN", model: "REEF HUNTER", home: "sea", size: 1.35, r: 12, skin: "#1f3f4c", belly: "#b9b39a", bone: "#efe6cc", glow: "#ff7a3a", eye: "#ffb02e" },
 };
 
 /** Which monster rules which sector. Sector 10 belongs to Cantor-01; after that they return, stronger. */
 const ORDER: readonly MonsterKind[] = ["brine", "nightfang", "gloommaw", "grimhowl", "titan", "rotjaw", "gloommaw", "nightfang", "titan"];
-export const bossFor = (sector: number): MonsterKind => ORDER[(sector - 1) % ORDER.length];
+/** A boat meets more of the ones that live in the sea. */
+const SEA_ORDER: readonly MonsterKind[] = ["brine", "gloommaw", "titan", "nightfang", "gloommaw", "brine", "titan", "nightfang", "gloommaw"];
+export const bossFor = (sector: number, afloat = false): MonsterKind => (afloat ? SEA_ORDER : ORDER)[(sector - 1) % ORDER.length];
 
 /* --------------------------------- Shapes --------------------------------- */
 
@@ -647,7 +651,7 @@ function sculpt(kind: MonsterKind): Sculptor {
 
 const LINKS = 14;
 const LINK = 9;
-const CELL: Record<MonsterKind, number> = { brine: 2.3, nightfang: 1.9, titan: 2.3, gloommaw: 2.5, grimhowl: 2.3, rotjaw: 2.3, bat: 3, serpent: 0.95 };
+const CELL: Record<MonsterKind, number> = { brine: 2.3, nightfang: 1.9, titan: 2.3, gloommaw: 2.5, grimhowl: 2.3, rotjaw: 2.3, bat: 3, serpent: 0.95, razorfin: 1 };
 
 /** Grows species in the background and keeps them. */
 export class Lair {
@@ -705,11 +709,23 @@ export class Lair {
 /* -------------------------------- Creature -------------------------------- */
 
 const SKIN_PARS = `
-varying vec3 vRaw; varying vec2 vMark; uniform sampler2D uNoise; uniform float uFlash, uPulse;
+varying vec3 vRaw; varying vec2 vMark; uniform sampler2D uNoise; uniform float uStruck, uPulse;
 vec4 hide(vec3 p, vec3 n, float s){ vec3 w = pow(abs(n), vec3(3.0)); w /= w.x + w.y + w.z; return texture2D(uNoise, p.zy * s) * w.x + texture2D(uNoise, p.xz * s) * w.y + texture2D(uNoise, p.xy * s) * w.z; }`;
 
+/** What the engine asks of every living enemy. */
+export interface Beast {
+  readonly root: THREE.Group;
+  readonly spec: MonsterSpec;
+  mouth: number;
+  air: number;
+  update(time: number, rage: number, flash: number): void;
+  slither(head: THREE.Vector3, dir: THREE.Vector3): void;
+  muzzle(out: THREE.Vector3): THREE.Vector3;
+  dispose(): void;
+}
+
 /** One living monster: its own bones and moods, on a shared body. */
-export class Monster {
+export class Monster implements Beast {
   public readonly root = new THREE.Group();
   public readonly spec: MonsterSpec;
   /** 0 shut, 1 wide open. The engine opens it for roars and attacks. */
@@ -717,13 +733,13 @@ export class Monster {
   /** 0 standing, 1 flying. */
   public air = 0;
   private readonly bones: THREE.Bone[];
-  private readonly u = { uFlash: { value: 0 }, uPulse: { value: 0 }, uNoise: { value: null as THREE.Texture | null } };
+  private readonly u = { uStruck: { value: 0 }, uPulse: { value: 0 }, uNoise: { value: null as THREE.Texture | null } };
   private readonly mats: THREE.MeshStandardMaterial[] = [];
   private readonly skeleton: THREE.Skeleton;
   private readonly seed = Math.random() * 40;
   private readonly trail: THREE.Vector3[] = [];
 
-  constructor(public readonly kind: MonsterKind, private readonly body: Body, noise: THREE.Texture) {
+  constructor(public readonly kind: MonsterKind, private readonly body: Body, noise: THREE.Texture, private readonly world: Record<string, THREE.IUniform>) {
     this.spec = body.spec;
     this.u.uNoise.value = noise;
     const inner = new THREE.Group();
@@ -753,8 +769,11 @@ export class Monster {
 
   private hide(): THREE.MeshStandardMaterial {
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.52, metalness: 0.02, envMapIntensity: 0.9 });
+    // Those from the sea are dripping wet: sky, clouds, sun and waves are mirrored in their skin.
+    const wet = this.spec.home === "sea";
+    m.customProgramCacheKey = () => `hide-${wet}`;
     m.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, this.u);
+      Object.assign(s.uniforms, wet ? traceUniforms(this.world) : {}, this.u);
       s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 aMark; varying vec3 vRaw; varying vec2 vMark;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvRaw = position; vMark = aMark;");
       s.fragmentShader = s.fragmentShader
         .replace("#include <common>", `#include <common>\n${SKIN_PARS}`)
@@ -772,7 +791,13 @@ export class Monster {
             vec3 r1 = cross(dy, normal), r2 = cross(normal, dx); float det = dot(dx, r1);
             vec3 g = sign(det) * (dFdx(hgt) * r1 + dFdy(hgt) * r2); normal = normalize(max(abs(det), 0.000001) * normal - g); }`)
         .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-          totalEmissiveRadiance += vColor.rgb * vMark.x * (2.2 + 1.6 * uPulse) + (vec3(0.9, 0.25, 0.1) + vColor.rgb) * uFlash * 0.7;`);
+          totalEmissiveRadiance += vColor.rgb * vMark.x * (2.2 + 1.6 * uPulse) + (vec3(0.9, 0.25, 0.1) + vColor.rgb) * uStruck * 0.7;`);
+      if (!wet) return;
+      s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\n${WET.pars}`).replace("#include <project_vertex>", `#include <project_vertex>\n${WET.vertex}`);
+      s.fragmentShader = s.fragmentShader
+        .replace(SKIN_PARS, SKIN_PARS.replace("uniform sampler2D uNoise;", ""))
+        .replace("#include <common>", `#include <common>\n${TRACE_FN}\n${WET.pars}`)
+        .replace("#include <opaque_fragment>", `${WET.fragment(0.85)}\n#include <opaque_fragment>`);
     };
     return m;
   }
@@ -782,7 +807,7 @@ export class Monster {
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.u);
       s.fragmentShader = s.fragmentShader
-        .replace("#include <common>", "#include <common>\nuniform float uFlash;")
+        .replace("#include <common>", "#include <common>\nuniform float uStruck;")
         .replace("#include <map_fragment>", `
           vec4 wn = texture2D(map, vMapUv * vec2(0.33, 0.4)); vec4 wf = texture2D(map, vMapUv * vec2(1.3, 0.9) + 0.3); float lane = fract(vMapUv.x);
           /* Veins branch out from the finger bones; the rim is torn. */
@@ -790,7 +815,7 @@ export class Monster {
           diffuseColor.rgb *= (0.5 + 0.9 * wn.b) * mix(1.0, 0.55, vein * 0.7) * mix(0.55, 1.0, smoothstep(0.0, 0.16, rim));
           diffuseColor.a = 1.0 - smoothstep(0.02, 0.03, (wf.b - 0.66) * smoothstep(0.55, 0.9, vMapUv.y) + max(0.0, vMapUv.y - 0.965 + wn.a * 0.03));`)
         /* Thin skin lets some sun through. */
-        .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * (0.16 + uFlash * 0.8);");
+        .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * (0.16 + uStruck * 0.8);");
     };
     return m;
   }
@@ -802,7 +827,7 @@ export class Monster {
 
   public update(time: number, rage: number, flash: number): void {
     const t = time + this.seed;
-    this.u.uFlash.value = flash;
+    this.u.uStruck.value = flash;
     this.u.uPulse.value = Math.sin(t * 3.2) * 0.5 + rage;
     if (this.kind === "serpent") return;
     const s = Math.sin;

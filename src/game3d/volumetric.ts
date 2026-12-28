@@ -5,6 +5,7 @@
  */
 import * as THREE from "three";
 import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass.js";
+import { detail } from "./detail";
 
 export const MAX_BEAMS = 6;
 
@@ -64,8 +65,8 @@ export class VolumetricPass extends Pass {
             float span = min(1500.0, 3.2 * R / sqrt(k));
             float a0 = max(tc - span, 0.0), a1 = min(tc + span, r.w);
             if (a1 <= a0) continue;
-            float dt = (a1 - a0) / 9.0, acc = 0.0;
-            for (int j = 0; j < 9; j++) {
+            float dt = (a1 - a0) / ${detail.beamSteps}.0, acc = 0.0;
+            for (int j = 0; j < ${detail.beamSteps}; j++) {
               vec3 q = w + rd * (a0 + (float(j) + jit) * dt);
               float s = dot(q, D); if (s < 0.0) continue;
               float rr = 2.6 + s * 0.05, rad = length(q - D * s) / rr;
@@ -80,8 +81,8 @@ export class VolumetricPass extends Pass {
           vec3 c = vec3(1.0, 0.8, 0.5) * min(sum * 0.62, 5.0) * uLamps;
           /* Sun shafts: walk towards the sun and count open sky. */
           if (uSunUv.z > 0.0) {
-            vec2 st = (uSunUv.xy - vUv) / 16.0; vec2 p = vUv + st * jit; float open = 0.0, wgt = 1.0, tot = 0.0;
-            for (int i = 0; i < 16; i++) {
+            vec2 st = (uSunUv.xy - vUv) / ${detail.shaftSteps}.0; vec2 p = vUv + st * jit; float open = 0.0, wgt = 1.0, tot = 0.0;
+            for (int i = 0; i < ${detail.shaftSteps}; i++) {
               vec2 q = clamp(p, 0.001, 0.999);
               open += step(0.99999, texture2D(tDepth, q).x) * (1.0 - 0.94 * texture2D(tCloud, q).a) * wgt; tot += wgt; wgt *= 0.93; p += st;
             }
@@ -91,11 +92,11 @@ export class VolumetricPass extends Pass {
           }
           /* A blast lights the smoke and air around it: rays fan out past everything standing in front. */
           if (uBlast.w > 0.01) {
-            vec2 to = uBlast.xy - vUv; vec2 st = to / 12.0; vec2 p = vUv + st * jit; float open = 0.0;
-            for (int i = 0; i < 12; i++) { open += step(uBlast.z, texture2D(tDepth, clamp(p, 0.001, 0.999)).x); p += st; }
+            vec2 to = uBlast.xy - vUv; vec2 st = to / ${detail.blastSteps}.0; vec2 p = vUv + st * jit; float open = 0.0;
+            for (int i = 0; i < ${detail.blastSteps}; i++) { open += step(uBlast.z, texture2D(tDepth, clamp(p, 0.001, 0.999)).x); p += st; }
             to.x *= uAspect; float d = length(to), a = atan(to.y, to.x) / 6.28318;
             float fan = textureLod(uNoise, vec2(a * 3.0, uBlast.w * 0.05), 1.0).b * 0.6 + textureLod(uNoise, vec2(a * 9.0, 0.4), 1.0).a * 0.4;
-            c += uBlastC * (open / 12.0) * uBlast.w * (exp(-d * 9.0) * 0.5 + exp(-d * 3.6) * smoothstep(0.42, 0.72, fan) * 0.75);
+            c += uBlastC * (open / ${detail.blastSteps}.0) * uBlast.w * (exp(-d * 9.0) * 0.5 + exp(-d * 3.6) * smoothstep(0.42, 0.72, fan) * 0.75);
           }
           gl_FragColor = vec4(min(max(c, vec3(0.0)), vec3(30.0)), 1.0);
         }`,
@@ -135,8 +136,8 @@ export class VolumetricPass extends Pass {
   }
 
   public override setSize(w: number, h: number): void {
-    this.half.setSize(Math.max(2, Math.round(w * 0.4)), Math.max(2, Math.round(h * 0.4)));
-    (this.mix.uniforms.uPx.value as THREE.Vector2).set(2.5 / w, 2.5 / h);
+    this.half.setSize(Math.max(2, Math.round(w * detail.light)), Math.max(2, Math.round(h * detail.light)));
+    (this.mix.uniforms.uPx.value as THREE.Vector2).set(1 / detail.light / w, 1 / detail.light / h);
   }
 
   public override render(renderer: THREE.WebGLRenderer, write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget, dt = 1 / 60): void {

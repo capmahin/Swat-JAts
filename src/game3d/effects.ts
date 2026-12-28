@@ -2,7 +2,7 @@
 import * as THREE from "three";
 
 const MAX = 7000;
-export const PUFF = { spark: 0, fire: 1, smoke: 2, glow: 3, blaze: 4 } as const;
+export const PUFF = { spark: 0, fire: 1, smoke: 2, glow: 3, blaze: 4, spray: 5 } as const;
 
 /**
  * Each particle is written once at birth. The vertex shader solves its flight
@@ -17,7 +17,7 @@ export class Particles {
   private head = 0;
   private from = -1;
   private wrapped = false;
-  private readonly u = { uTime: { value: 0 }, uFogC: { value: new THREE.Color() }, uFog: { value: 0.0004 }, uNoise: { value: null as THREE.Texture | null }, uLit: { value: new THREE.Vector3(0.5, 0.5, 1) } };
+  private readonly u = { uTime: { value: 0 }, uFogC: { value: new THREE.Color() }, uFog: { value: 0.0004 }, uNoise: { value: null as THREE.Texture | null }, uLit: { value: new THREE.Vector3(0.5, 0.5, 1) } } as Record<string, THREE.IUniform>;
   private readonly col = new THREE.Color();
 
   constructor(noise: THREE.Texture) {
@@ -37,15 +37,16 @@ export class Particles {
       new THREE.ShaderMaterial({
         uniforms: this.u, transparent: true, depthWrite: false,
         blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-        vertexShader: `attribute vec4 aPos, aVel, aCol; uniform float uTime; uniform sampler2D uNoise; varying vec2 vP; varying vec4 vC; varying float vK, vKind, vD; varying vec2 vN, vL; uniform vec3 uLit;
+        vertexShader: `attribute vec4 aPos, aVel, aCol; uniform float uTime; uniform sampler2D uNoise; varying vec2 vP; varying vec4 vC; varying float vK, vKind, vD; varying vec2 vN, vL; varying float vBack; uniform vec3 uLit;
           void main(){
             float t = uTime - aPos.w; float k = 1.0 - t / aVel.w;
             if (k <= 0.0 || t < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
             float kind = floor(aCol.w / 1000.0), size = aCol.w - kind * 1000.0;
-            float drag = kind < 0.5 ? 1.3 : 2.2;
+            float drag = kind < 0.5 ? 1.3 : kind > 4.5 ? 0.75 : 2.2;
             vec3 p = aPos.xyz + aVel.xyz * (1.0 - exp(-drag * t)) / drag;
             p.y += kind < 0.5 ? -18.0 * t * t : (kind > 1.5 && kind < 2.5 ? 2.0 * t : 0.0);
             if (kind < 0.5) { /* Sparks skip off the water. */ if (p.y < 0.5) p.y = 0.5 + (0.5 - p.y) * 0.22; }
+            else if (kind > 4.5) p.y -= 9.5 * t * t; /* Thrown water falls back. */
             else {
               /* Fire and smoke are carried by swirling air, which gets hold of them as they slow down. */
               vec4 w1 = textureLod(uNoise, p.xz / 95.0 + p.y / 140.0, 2.0), w2 = textureLod(uNoise, p.zy / 80.0 + 0.4, 2.0);
@@ -58,7 +59,8 @@ export class Particles {
               vec3 vel = (viewMatrix * vec4(aVel.xyz * exp(-drag * t), 0.0)).xyz;
               vec2 d = length(vel.xy) > 0.01 ? normalize(vel.xy) : vec2(1.0, 0.0);
               mv.xy += d * q.x * (size + length(vel.xy) * 0.035) + vec2(-d.y, d.x) * q.y * size * 0.4;
-            } else {
+            } else if (kind > 4.5) mv.xy += q * size * (0.45 + 1.25 * sqrt(1.0 - k));
+            else {
               float grow = kind < 1.5 ? 0.5 + (1.0 - k) * 1.1 : kind < 2.5 ? 0.5 + (1.0 - k) * 2.4 : kind < 3.5 ? 1.0 : 0.35 + 0.95 * pow(1.0 - k, 0.35);
               mv.xy += q * size * grow;
             }
@@ -67,10 +69,11 @@ export class Particles {
             vec2 rot = vec2(cos(w), sin(w));
             vN = vec2(q.x * rot.x - q.y * rot.y, q.x * rot.y + q.y * rot.x) * 0.11 + vec2(h * 13.7, h * 5.1) + (1.0 - k) * 0.03;
             vL = normalize((viewMatrix * vec4(uLit, 0.0)).xy + 0.0001);
+            vBack = max(dot(normalize(p - cameraPosition), uLit), 0.0);
             vP = q; vC = vec4(aCol.rgb, 1.0); vK = k; vKind = kind; vD = length(mv.xyz);
             gl_Position = projectionMatrix * mv;
           }`,
-        fragmentShader: `uniform vec3 uFogC; uniform float uFog; uniform sampler2D uNoise; varying vec2 vP, vN, vL; varying vec4 vC; varying float vK, vKind, vD;
+        fragmentShader: `uniform vec3 uFogC, uLight, uShade; varying float vBack; uniform float uFog; uniform sampler2D uNoise; varying vec2 vP, vN, vL; varying vec4 vC; varying float vK, vKind, vD;
           void main(){
             float r = length(vP); if (r > 1.0) discard;
             float f = 1.0 - exp(-(vD * uFog) * (vD * uFog));
@@ -91,6 +94,17 @@ export class Particles {
               float a = smoothstep(0.05, 0.75, soft * 1.35 + (e - 0.55) * 1.3) * vK * 0.62 * smoothstep(6.0, 40.0, vD);
               float lit = 0.62 + 0.5 * dot(vP, vL) + (e - 0.5) * 1.1;
               gl_FragColor = vec4(mix(vC.rgb * clamp(lit, 0.25, 1.5), uFogC, f) * a, a);
+            }
+            else if (vKind > 4.5) {
+              /* Spray: a veil of mist full of single drops. It glows when the sun stands behind it. */
+              vec4 n = texture2D(uNoise, vN * 1.5); float bead = texture2D(uNoise, vN * 14.0).a, fine = texture2D(uNoise, vN * 31.0 + 0.3).a;
+              float veil = smoothstep(0.1, 0.95, soft * 1.4 + (n.b - 0.55) * 1.7 - (1.0 - vK) * 0.6);
+              float drops = max(smoothstep(0.6, 0.7, bead), smoothstep(0.62, 0.74, fine) * 0.8) * smoothstep(0.0, 0.55, soft);
+              float a = clamp(veil * 0.3 + drops * 0.7, 0.0, 1.0) * smoothstep(0.0, 0.35, vK) * smoothstep(3.0, 15.0, vD);
+              /* Foam is white: it keeps only part of the colour of the light. */
+              vec3 sunny = mix(uLight, vec3(dot(uLight, vec3(0.3, 0.55, 0.15))), 0.45), shady = mix(uShade, vec3(dot(uShade, vec3(0.3, 0.55, 0.15))), 0.4);
+              vec3 c = shady * 0.9 + sunny * (0.1 + 0.09 * max(dot(vP, vL), 0.0) + 0.16 * pow(vBack, 5.0) + 0.5 * pow(vBack, 40.0));
+              gl_FragColor = vec4(mix(c, uFogC, f) * a, a * 0.92);
             }
             else if (vKind < 3.5) gl_FragColor = vec4(vC.rgb * soft * soft * vK * 3.6 * (1.0 - f), 0.0);
             else {
@@ -114,6 +128,12 @@ export class Particles {
     );
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 8;
+  }
+
+  /** Takes the sunlight and the light of the shade from the world, for spray. */
+  public lightFrom(world: Record<string, THREE.IUniform>): void {
+    this.u.uLight = world.uLight;
+    this.u.uShade = world.uShade;
   }
 
   public add(kind: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, color: THREE.ColorRepresentation): void {
@@ -155,7 +175,7 @@ export class Particles {
   }
 
   public update(time: number, fog: THREE.Color, density: number, sun: THREE.Vector3): void {
-    this.u.uLit.value.copy(sun);
+    (this.u.uLit.value as THREE.Vector3).copy(sun);
     if (this.from >= 0) {
       for (const at of this.attrs) {
         at.clearUpdateRanges();
@@ -169,7 +189,7 @@ export class Particles {
       this.wrapped = false;
     }
     this.u.uTime.value = time;
-    this.u.uFogC.value.copy(fog);
+    (this.u.uFogC.value as THREE.Color).copy(fog);
     this.u.uFog.value = density;
   }
 

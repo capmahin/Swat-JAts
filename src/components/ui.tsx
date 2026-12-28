@@ -158,7 +158,7 @@ export function Hud({ hud }: { hud: HudState }): ReactNode {
           </div>
           <div className="mt-1.5 flex max-w-[124px] flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[9px] leading-none font-semibold tracking-[0.14em] uppercase sm:max-w-none sm:flex-nowrap sm:text-[10px]">
             <span
-              className={`${hud.chain > 1 ? "flex" : "hidden sm:flex"} items-center gap-1.5 text-cyber-lime transition-opacity duration-200 ${
+              className={`${hud.chain > 1 ? "flex" : "pad-off hidden sm:flex"} items-center gap-1.5 text-cyber-lime transition-opacity duration-200 ${
                 hud.chain > 1 ? "opacity-100" : "opacity-0"
               }`}
               aria-hidden={hud.chain <= 1}
@@ -173,12 +173,12 @@ export function Hud({ hud }: { hud: HudState }): ReactNode {
             {hud.wingman ? (
               <span className="flex items-center gap-1 text-neon-cyan" aria-label={hud.drones ? `${hud.drones} support drones` : "Wingman linked"}>
                 <span className="inline-block h-[0.3rem] w-[0.3rem] rotate-45 bg-neon-cyan" aria-hidden="true" />
-                {hud.drones ? `Drones ×${hud.drones}` : "PIP"} · {["Form", "Hunt", "Guard"][hud.pipMode] ?? "Form"}
+                <span>{hud.drones ? `Drones ×${hud.drones}` : "PIP"} <span className="pad-off">· {["Form", "Hunt", "Guard"][hud.pipMode] ?? "Form"}</span></span>
               </span>
             ) : null}
             {hud.act <= 3 ? (
               <span
-                className={`flex items-center gap-1 ${hud.buoys > 0 ? "text-[#ff8aa5]" : "text-white/35"}`}
+                className={`pad-off flex items-center gap-1 ${hud.buoys > 0 ? "text-[#ff8aa5]" : "text-white/35"}`}
                 aria-label={`Jammer buoys silenced ${hud.buoys} of 6`}
               >
                 <span className="inline-block h-[0.3rem] w-[0.3rem] rotate-45 bg-current" aria-hidden="true" />
@@ -221,13 +221,13 @@ export function Hud({ hud }: { hud: HudState }): ReactNode {
             ) : null}
           </div>
           {hud.plan.length > 0 ? (
-            <div className="mt-1 truncate font-mono text-[8px] leading-none tracking-[0.1em] text-white/40 uppercase">
+            <div className="pad-off mt-1 truncate font-mono text-[8px] leading-none tracking-[0.1em] text-white/40 uppercase">
               {hud.plan.map((id) => PLAN_PERKS.find((x) => x.id === id)?.name ?? id).join(" · ")}
             </div>
           ) : null}
           </div>
 
-        <div className="flex min-w-0 flex-1 flex-col items-center pt-0.5">
+        <div className="hud-goal flex min-w-0 flex-1 flex-col items-center pt-0.5">
           <div className="flex w-[104px] items-center justify-between gap-2 min-[380px]:w-[132px] sm:w-[168px]">
             <span className="hud-label whitespace-nowrap">Sector {String(hud.sector).padStart(2, "0")}</span>
             <span
@@ -255,13 +255,13 @@ export function Hud({ hud }: { hud: HudState }): ReactNode {
               ))}
             </div>
           </div>
-          <div className="mt-1.5 flex items-center gap-1.5 font-mono text-[8.5px] leading-none tracking-[0.2em] text-white/35 uppercase sm:text-[9px]">
+          <div className="hud-kind mt-1.5 flex items-center gap-1.5 font-mono text-[8.5px] leading-none tracking-[0.2em] text-white/35 uppercase sm:text-[9px]">
             <span aria-hidden="true">—</span>
             {isBoss ? (hud.boss ?? (hud.sector === 10 ? "Cantor-01" : "Leviathan eye")) : "Hostiles"}
             <span aria-hidden="true">—</span>
           </div>
           <div
-            className="mt-2 flex w-[104px] items-center gap-2 min-[380px]:w-[132px] sm:w-[168px]"
+            className="hud-charge mt-2 flex w-[104px] items-center gap-2 min-[380px]:w-[132px] sm:w-[168px]"
             aria-hidden={charge <= 0.001}
           >
             <span
@@ -332,12 +332,20 @@ export function Hud({ hud }: { hud: HudState }): ReactNode {
   );
 }
 
-export function InputHint(): ReactNode {
+export function InputHint({ pad = false, boat = false }: { pad?: boolean; boat?: boolean }): ReactNode {
+  if (pad) {
+    return (
+      <p className="pad-hint" role="status">
+        <span>{boat ? "Left thumb steers, the turret aims itself" : "Left thumb steers"}</span>
+        <span>Hold Fire, let go when full</span>
+      </p>
+    );
+  }
   return (
     <div className="input-hint pointer-events-none absolute inset-x-0 bottom-[70px] z-20 flex justify-center px-4 sm:bottom-[104px]">
       <div className="input-desktop items-center gap-2.5 border border-white/10 bg-void/70 px-3 py-2 font-mono text-[10px] tracking-[0.16em] text-white/60 uppercase backdrop-blur-sm">
         <Keycap wide>Mouse</Keycap>
-        <span>Fly + aim</span>
+        <span>{boat ? "Steer + aim" : "Fly + aim"}</span>
         <Keycap wide>Left</Keycap>
         <span>Hold = fire + charge, release = power missile</span>
         <Keycap wide>Right</Keycap>
@@ -349,7 +357,7 @@ export function InputHint(): ReactNode {
       </div>
       <div className="input-touch items-center gap-2.5 border border-white/10 bg-void/70 px-3 py-2 font-mono text-[10px] tracking-[0.16em] text-white/60 uppercase backdrop-blur-sm">
         <DragGlyph className="h-4 w-4 text-neon-cyan" />
-        <span>Drag to fly + fire · release = power missile</span>
+        <span>Drag to {boat ? "steer" : "fly"} + fire · release = power missile</span>
       </div>
     </div>
   );
@@ -489,7 +497,7 @@ export function StartOverlay({
     <div className="mn absolute inset-0 z-30">
       <div
         className="mn-stage"
-        title="Drag to turn the jet"
+        title={ship.id === "sb1" ? "Drag to turn the boat" : "Drag to turn the jet"}
         onPointerDown={(event) => {
           last.current = { x: event.clientX, y: event.clientY };
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -634,7 +642,7 @@ export function PauseOverlay({
             Abort to deck
           </button>
         </div>
-        <p className="mt-4 text-center font-mono text-[9.5px] tracking-[0.18em] text-white/30 uppercase">
+        <p className="key-tip mt-4 text-center font-mono text-[9.5px] tracking-[0.18em] text-white/30 uppercase">
           {CRAZY ? "P to resume" : "P / Esc to resume"}
         </p>
       </div>
@@ -802,7 +810,7 @@ export function WeaponButtons({
 }
 
 /** The missile rack: pick one, then fire it. The missiles themselves are drawn in 3D behind the cards (game3d/deck.ts). */
-export function MissileMenu({ rack, onPick, onFire }: { rack: RackState; onPick: (i: number) => void; onFire: () => void }): ReactNode {
+export function MissileMenu({ rack, onPick, onFire }: { rack: RackState; onPick: (i: number) => void; /** Left out where another button fires. */ onFire?: () => void }): ReactNode {
   const act = (run: () => void) => ({
     onPointerDown: (event: React.PointerEvent) => {
       event.preventDefault();
@@ -830,10 +838,10 @@ export function MissileMenu({ rack, onPick, onFire }: { rack: RackState; onPick:
           <span className="missile-name">{m.name}</span>
         </button>
       ))}
-      <button type="button" className={`missile-fire ${loaded || rack.watching ? "is-ready" : ""}`} aria-label={rack.watching ? "Back to the jet (F)" : "Fire the chosen missile (F)"} style={{ "--missile": RACK[rack.pick]?.color } as React.CSSProperties} {...act(onFire)}>
+      {onFire ? <button type="button" className={`missile-fire ${loaded || rack.watching ? "is-ready" : ""}`} aria-label={rack.watching ? "Back from the missile camera (F)" : "Fire the chosen missile (F)"} style={{ "--missile": RACK[rack.pick]?.color } as React.CSSProperties} {...act(onFire)}>
         <span>{rack.watching ? "Back" : "Fire"}</span>
         <kbd>F</kbd>
-      </button>
+      </button> : null}
     </div>
   );
 }
@@ -902,6 +910,7 @@ export function StoryLog({
   const controls: ReadonlyArray<readonly [string, string]> = [
     ["Mouse", "Move it to fly: the jet turns toward the cursor and the guns aim there"],
     ["Keyboard", "WASD / arrow keys. W climbs, S dives. Move the mouse to take over again"],
+    ["Speedboat", "Pick SB-1 in the hangar. A and D steer, W is full throttle, S slows down. The turret follows the mouse, or finds its own target. Big leaps off the waves give points"],
     ["Nitro", "Hold Shift, or push the mouse wheel up. The tank lasts about 4 seconds and refills by itself. X brakes"],
     ["Cockpit", "C sits you in the pilot's seat, C again goes back outside. All buttons on the side panels work"],
     ["Cockpit systems", "T auto pilot · Y auto shot · H night vision. Steering yourself takes over from the auto pilot"],
@@ -915,7 +924,7 @@ export function StoryLog({
     ["Specials", "M scatter · N nova · B barrage · V thunderstrike"],
     ["Pause / retry", `${CRAZY ? "P" : "P or Esc"} · Enter starts or retries`],
     ["Support drones", "Each level up brings one more, up to three. They fly with you and shoot. Q switches formation, hunt and guard"],
-    ["Touch", "Drag to steer, hold to fire & charge, tap M / N / B / V"],
+    ["Touch", "Left thumb steers. Hold Fire and let go when it is full. Hold Nitro, or tap it to keep it on. Every weapon has its own button"],
   ];
 
   return (
@@ -1169,8 +1178,13 @@ export function Radar({ hud }: { hud: HudState }): ReactNode {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     let raf = 0;
+    let drawn = 0;
+    const slow = window.matchMedia?.("(pointer: coarse)").matches;
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
+      // Phones save their time for the picture behind it.
+      if (slow && now - drawn < 48) return;
+      drawn = now;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const size = 74;
       if (canvas.width !== Math.round(size * dpr)) {
@@ -1239,7 +1253,7 @@ export function Radar({ hud }: { hud: HudState }): ReactNode {
   }, []);
 
   return (
-    <div className="pointer-events-none absolute bottom-3 left-3 z-20 sm:bottom-4 sm:left-4" aria-hidden="true">
+    <div className="radar pointer-events-none absolute bottom-3 left-3 z-20 sm:bottom-4 sm:left-4" aria-hidden="true">
       <canvas ref={ref} style={{ width: 74, height: 74 }} />
       <p className="mt-0.5 text-center font-mono text-[7.5px] tracking-[0.22em] text-white/35 uppercase">Scope</p>
     </div>

@@ -3,6 +3,7 @@
  * below sea level, and the water and wet roads read that picture.
  */
 import * as THREE from "three";
+import { detail } from "./detail";
 
 export class Mirror {
   public readonly texture: THREE.IUniform<THREE.Texture>;
@@ -57,7 +58,10 @@ export class Mirror {
     renderer.shadowMap.autoUpdate = false;
     renderer.setRenderTarget(this.target);
     renderer.clear();
+    // Phones trust the places everything had in the last picture instead of working them out twice.
+    scene.matrixWorldAutoUpdate = !detail.phone;
     renderer.render(scene, cam);
+    scene.matrixWorldAutoUpdate = true;
     renderer.setRenderTarget(old);
     renderer.shadowMap.autoUpdate = shadows;
   }

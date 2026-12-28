@@ -16,7 +16,7 @@ import { store } from "../game/portal";
 import { actForSector, AMBIENT_LINES, beatForSector, BOSS_LINES, ENDINGS, type EndingId } from "../game/story";
 import { RACK, type MissileId } from "../game/rack";
 import type { HudState, MetaState, Phase } from "../game/types";
-import { jetStyle, SHIP_COLORS, type JetStyle } from "../game/vector";
+import { BOAT, jetStyle, SHIP_COLORS, type JetStyle } from "../game/vector";
 import { Particles, PUFF, Tracers } from "./effects";
 import { Hangar, type ChoirType, type Craft } from "./models";
 import { portrait } from "./portraits";
@@ -27,8 +27,13 @@ import { DRONE_TIPS, Drones, MAX_DRONES } from "./drones";
 import { hullSurface, noiseTile } from "./textures";
 import { VolumetricPass } from "./volumetric";
 import { Cockpit } from "./cockpit";
-import { bossFor, Lair, Monster, MONSTERS, type MonsterKind } from "./monsters";
+import { bossFor, Lair, Monster, MONSTERS, type Beast, type MonsterKind } from "./monsters";
+import { GAUGES, FORM } from "./boat";
+import { Buoyancy } from "./buoyancy";
+import { disposeRazorfin, Razorfin } from "./razorfin";
+import { Surf } from "./surf";
 import { Debris, Vortices } from "./flow";
+import { detail } from "./detail";
 import { ACT_WEATHER, groundHeight, LOOKS, World } from "./world";
 
 // A low sun mirrored in a flat wing is hundreds of times brighter than the paint and would hide the whole jet.
@@ -59,6 +64,12 @@ const LOCK_TIME = 0.5;
 const STEER_KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 /** Guns and power missiles can point this far (radians) away from the nose. */
 const GIMBAL = 0.5;
+/** The boat's turret reaches much further round. */
+const TURRET = 1.15;
+/** Boat speeds in metres per second: slow, cruise, full throttle, nitro. */
+const KNOTS = { slow: 16, cruise: 62, full: 92, nitro: 140 };
+/** Weather each act of a boat run opens with. It starts in the sunset. */
+const BOAT_WEATHER = [0, 3, 6, 4, 0];
 /** Sectors that hide one of the six jammer buoys. */
 const JAMMER_SECTORS = [2, 3, 5, 6, 8, 9];
 const ROMAN = ["0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
@@ -104,8 +115,8 @@ interface Foe {
   root: THREE.Object3D;
   craft: Craft | null;
   /** Set for living things. */
-  lev: Monster | null;
-  /** Ridge beasts: where a leap began, and how far it has got. */
+  lev: Beast | null;
+  /** Ridge beasts: where a leap began, and how far it has got. Razorfins: upward speed of a leap. */
   from?: V3;
   jump?: number;
   pos: V3;
@@ -200,11 +211,35 @@ uniform sampler2D tDepth; uniform mat4 uBack; uniform float uShutter; uniform ve
 uniform sampler2D tDeck; uniform vec4 uDeck; uniform float uNight;
 /* Distance along the view, from the depth buffer. */
 float reach(float z){ return uLens.x * uLens.y / max(uLens.y - z * (uLens.y - uLens.x), 0.001); }
+#ifdef SMOOTH
+/* Smooths stair-stepped edges in one look around each pixel, for devices where drawing every edge four times is too slow. */
+float grey(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec3 dim(vec2 uv){ vec3 c = max(texture2D(tDiffuse, uv).rgb, vec3(0.0)) * uExposure; return c / (1.0 + grey(c)); }
+vec3 undim(vec3 c){ return c / (max(1.0 - grey(c), 0.004) * max(uExposure, 0.001)); }
+vec3 look(vec2 uv){
+  vec2 px = 1.0 / vec2(textureSize(tDiffuse, 0));
+  vec3 mid = dim(uv);
+  float m = grey(mid), a = grey(dim(uv + px * vec2(-1.0, 1.0))), b = grey(dim(uv + px)), c = grey(dim(uv - px)), d = grey(dim(uv + px * vec2(1.0, -1.0)));
+  float lo = min(m, min(min(a, b), min(c, d))), hi = max(m, max(max(a, b), max(c, d)));
+  vec3 made = texture2D(tDiffuse, uv).rgb;
+  if (hi - lo >= max(0.025, hi * 0.12)) {
+  vec2 way = vec2(c + d - a - b, a + c - b - d);
+  way = clamp(way / (min(abs(way.x), abs(way.y)) + max((a + b + c + d) * 0.03, 0.008)), -8.0, 8.0) * px;
+  vec3 near = 0.5 * (dim(uv - way / 6.0) + dim(uv + way / 6.0));
+  vec3 wide = near * 0.5 + 0.25 * (dim(uv - way * 0.5) + dim(uv + way * 0.5));
+  float w = grey(wide);
+  made = undim(w < lo || w > hi ? near : wide);
+  }
+  return made;
+}
+#else
+#define look(uv) texture2D(tDiffuse, uv).rgb
+#endif
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main(){
   vec2 d = vUv - 0.5; float r2 = dot(d, d);
   float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uTime * 60.0, vec2(0.06711056, 0.00583715))));
-  vec3 c = texture2D(tDiffuse, vUv).rgb;
+  vec3 c = look(vUv);
   /* Motion blur: find where this spot was one frame ago and smear along that path, as an open shutter does.
      Whatever flies along with the camera stays sharp and does not leak into the streaks. */
   vec2 dk = (vUv - uDeck.xy) / max(uDeck.zw, vec2(1e-4));
@@ -216,8 +251,8 @@ void main(){
     float len = length(v);
     if (len > 0.0006 && was.w > 0.0) {
       v *= min(1.0, 0.045 / len); float w = 1.0;
-      for (int i = 0; i < 8; i++) {
-        vec2 q = clamp(vUv + v * ((float(i) + jit) / 8.0 - 0.5), 0.001, 0.999);
+      for (int i = 0; i < ${detail.blurSteps}; i++) {
+        vec2 q = clamp(vUv + v * ((float(i) + jit) / ${detail.blurSteps}.0 - 0.5), 0.001, 0.999);
         float k = smoothstep(60.0, 150.0, reach(texture2D(tDepth, q).x));
         c += min(texture2D(tDiffuse, q).rgb, vec3(24.0)) * k; w += k;
       }
@@ -230,7 +265,7 @@ void main(){
   c.b += texture2D(tDiffuse, vUv + ca).b - texture2D(tDiffuse, vUv).b;
   c = max(c, vec3(0.0));
   /* Rush towards the edges while boosting. */
-  if (uBoost > 0.02) { for (int i = 1; i < 6; i++) c += texture2D(tDiffuse, vUv - d * r2 * uBoost * 0.03 * float(i)).rgb; c /= 6.0; }
+  if (uBoost > 0.02) { for (int i = 1; i <= ${detail.rushSteps}; i++) c += texture2D(tDiffuse, vUv - d * r2 * uBoost * ${(0.15 / detail.rushSteps).toFixed(3)} * float(i)).rgb; c /= ${detail.rushSteps + 1}.0; }
   /* The missile menu once more at full sharpness; its glow is already in the picture. */
   c = mix(c, menu.rgb, menu.a * 0.75);
   c = aces(c * uExposure);
@@ -336,6 +371,19 @@ export class Flight3D {
   private readonly lair = new Lair();
   private readonly spareMon: Monster[] = [];
   private readonly cockpit: Cockpit;
+  /** The speedboat: how it floats, the water it throws, where its turret points, and the highest point of a leap. */
+  private readonly ship: Buoyancy;
+  private readonly surf: Surf;
+  /** Kept so that its shaders stay built. */
+  private spareFin: Razorfin | null = null;
+  private boatKnown = false;
+  /** Waiting for their shaders. */
+  private readonly cold: Array<{ root: THREE.Object3D; age: number }> = [];
+  private gunYaw = 0;
+  private leap = 0;
+  private camYaw = 0;
+  private camY = 0;
+  private ashore = false;
   private readonly buoyGeo = new THREE.CylinderGeometry(3, 9, 26, 10).translate(0, 12, 0);
   private readonly buoyMat = new THREE.MeshStandardMaterial({ color: "#7c3a26", roughness: 0.7, metalness: 0.5 });
 
@@ -346,7 +394,7 @@ export class Flight3D {
   private readonly ac = new AbortController();
   private W = 1;
   private H = 1;
-  private scale = 1;
+  private scale = detail.scale;
   private slow = 0;
   private fast = 0;
 
@@ -498,6 +546,20 @@ export class Flight3D {
   private bolts: Bolt[] = [];
   private banner: { title: string; sub: string; t: number; life: number; color: string } | null = null;
   private hudT = 0;
+  /** Touch controls are on screen, and where their stick is held. */
+  private pad = false;
+  private stick: { x: number; y: number } | null = null;
+  // Speed control on phones, see tunePhone().
+  private tick = 0;
+  private lean = 0;
+  private mean = 1 / 60;
+  private rest = 2;
+  private easy = 0;
+  private roof = 9;
+  /** Time per frame when it was last too slow. */
+  private cost = 9;
+  private trying = false;
+  private half = false;
   private hudKey = "";
 
   // Scratch objects, reused every frame.
@@ -534,10 +596,10 @@ export class Flight3D {
     this.renderer.debug.checkShaderErrors = import.meta.env.DEV && !location.search.includes("fast");
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = detail.phone ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
-    this.world = new World(this.scene, this.noise, window.matchMedia?.("(pointer: coarse)").matches ?? false);
-    this.hangar = new Hangar(hullSurface(false), hullSurface(true), this.noise);
+    this.world = new World(this.scene, this.noise);
+    this.hangar = new Hangar(hullSurface(false), hullSurface(true), this.noise, this.world.shared);
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
 
     this.rockets = new THREE.InstancedMesh(
@@ -561,18 +623,22 @@ export class Flight3D {
       }),
     );
     this.novaBall.visible = false;
+    this.ship = new Buoyancy((x, z) => this.world.seaHeight(x, z, this.time), groundHeight);
+    this.surf = new Surf(this.fx, this.world.wake, (x, z) => this.world.seaHeight(x, z, this.time));
+    this.fx.lightFrom(this.world.shared);
     this.vortices = new Vortices(this.world.shared);
     this.cockpit = new Cockpit(this.noise, this.world.shared.uSun, this.world.shared.uLight);
     this.scene.add(this.cockpit.root);
     this.scene.add(this.debris.mesh, this.vortices.mesh, this.fx.mesh, this.myTracers.mesh, this.foeTracers.mesh, this.boltMesh.mesh, this.rockets, this.carriers, this.loaded, this.beads.mesh, this.novaBall, this.drones.root, this.poster.plate);
 
-    this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) }));
+    this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: detail.samples, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) }));
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.rays = new VolumetricPass(this.camera, this.world.shared);
     this.composer.addPass(this.rays);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.42, 0.62, 1.1);
     this.composer.addPass(this.bloom);
     this.final = new ShaderPass({
+      defines: detail.samples ? {} : { SMOOTH: 1 },
       uniforms: {
         tDiffuse: { value: null }, uTime: { value: 0 }, uBoost: { value: 0 }, uHurt: { value: 0 }, uGold: { value: 0 }, uSat: { value: 1 }, uContrast: { value: 0.3 }, uExposure: { value: 1 },
         tDepth: { value: null }, uBack: { value: new THREE.Matrix4() }, uShutter: { value: 0 }, uNight: { value: 0 }, uLens: { value: new THREE.Vector2(this.camera.near, this.camera.far) },
@@ -611,11 +677,33 @@ export class Flight3D {
 
   /* --------------------------------- Setup -------------------------------- */
 
-  private goHome(): void {
+  /** True while the player drives the speedboat. */
+  private get afloat(): boolean {
+    return this.jet === BOAT;
+  }
+
+  private get kmh(): number {
+    return this.speed * (this.afloat ? 1.9 : 4.6);
+  }
+
+  private goHome(sailing = false): void {
+    this.home.y = this.afloat ? 2 : 105;
     this.pos.copy(this.home);
     this.yaw = this.homeYaw;
-    this.pitch = this.roll = this.steerX = this.steerY = 0;
+    this.pitch = this.roll = this.steerX = this.steerY = this.gunYaw = this.leap = 0;
     this.speed = CRUISE;
+    this.world.rough = this.afloat ? 1 : 0;
+    FORM.value = 1;
+    if (this.afloat) {
+      // Launched before the menu had finished building the boat: it is complete at once.
+      const { extras } = this.craft.boat!;
+      extras.visible = true;
+      extras.scale.setScalar(1);
+      if (sailing) this.yaw = this.openSea(this.home.x, this.home.z);
+      this.ship.place(this.home.x, this.home.z, this.yaw, sailing ? 34 : 18);
+      this.world.horizon.scan(this.home.x, this.home.z, 96);
+      this.camYaw = this.yaw;
+    }
     this.camReady = false;
     for (const p of this.dronePos) p.copy(this.home);
     this.orient();
@@ -635,9 +723,13 @@ export class Flight3D {
   private prewarm(): void {
     const tmp = new THREE.Group();
     for (const t of Object.keys(CHOIR_SPECS) as ChoirType[]) tmp.add(this.hangar.choir(t).root);
-    const m = new Monster("bat", this.lair.cast("bat"), this.noise);
+    const m = new Monster("bat", this.lair.cast("bat"), this.noise, this.world.shared);
     tmp.add(m.root);
     this.spareMon.push(m);
+    // Wet skin is a shader of its own.
+    const wet = new Monster("serpent", this.lair.cast("serpent"), this.noise, this.world.shared);
+    this.spareMon.push(wet);
+    this.cold.push({ root: wet.root, age: -1 });
     this.lair.order("serpent");
     this.lair.order("bat");
     this.cockpit.root.visible = true;
@@ -744,10 +836,9 @@ export class Flight3D {
     this.W = Math.max(1, Math.round(box.width));
     this.H = Math.max(1, Math.round(box.height));
     const dpr = window.devicePixelRatio || 1;
-    const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
-    const ratio = Math.min(dpr, coarse ? 1.25 : 1.5) * this.scale;
+    const full = Math.min(dpr, detail.ratio);
+    const ratio = full * this.scale;
     // The canvas keeps its size: giving it a new one in mid-flight would stop the game for a moment.
-    const full = ratio / this.scale;
     if (first || this.renderer.getPixelRatio() !== full) {
       this.renderer.setPixelRatio(full);
       this.renderer.setSize(this.W, this.H, false);
@@ -755,12 +846,13 @@ export class Flight3D {
     this.composer.setPixelRatio(ratio);
     this.composer.setSize(this.W, this.H);
     // Soft effects need fewer pixels than the picture itself.
-    this.bloom.setSize(this.W * ratio * 0.45, this.H * ratio * 0.45);
-    this.world.mirror.setSize(this.W * ratio * 0.45, this.H * ratio * 0.45);
-    this.world.vapour.setSize(this.W * ratio * 0.36, this.H * ratio * 0.36);
+    const soft = (target: { setSize(w: number, h: number): void }, share: number): void => target.setSize(this.W * ratio * share, this.H * ratio * share);
+    soft(this.bloom, detail.bloom);
+    soft(this.world.mirror, detail.mirror);
+    soft(this.world.vapour, detail.clouds);
     // The start screen always prints at full sharpness; in flight it is left alone.
     if (this.phase === "menu" || first) this.poster.resize(this.W, this.H);
-    const o = Math.min(2, dpr);
+    const o = Math.min(detail.overlay, dpr);
     if (this.overlay.width !== Math.round(this.W * o) || this.overlay.height !== Math.round(this.H * o)) {
       this.overlay.width = Math.round(this.W * o);
       this.overlay.height = Math.round(this.H * o);
@@ -793,7 +885,8 @@ export class Flight3D {
       if (e.pointerType === "mouse") return;
       // Keeps the browser from sending a second, fake mouse click after a touch.
       e.preventDefault();
-      if (this.phase !== "playing" || this.pointer) return;
+      // With the touch controls on screen, a touch beside them does nothing.
+      if (this.phase !== "playing" || this.pointer || this.pad) return;
       this.pointer = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY };
       try {
         this.input.setPointerCapture(e.pointerId);
@@ -839,7 +932,7 @@ export class Flight3D {
       const px = m.x;
       const py = m.y;
       place(e);
-      if (m.on || this.steering()) return;
+      if (m.on || (!this.afloat && this.steering())) return;
       m.moved += Math.abs(m.x - px) + Math.abs(m.y - py);
       if (m.moved > 30) this.takeMouse();
     }, opt);
@@ -899,6 +992,18 @@ export class Flight3D {
     return this.keys.has("Space") || this.pointer !== null || this.mouse.fire || this.gunHeld || this.autoFire;
   }
 
+  /** Touch controls on screen: they steer and fire, not touches on the picture. */
+  public setPad(on: boolean): void {
+    this.pad = on;
+    this.stick = this.pointer = null;
+    this.hud(true);
+  }
+
+  /** The thumb stick: -1 to 1 each way, up is positive. Null when it is let go. */
+  public thumb(x: number | null, y = 0): void {
+    this.stick = x === null ? null : { x, y };
+  }
+
   /** The round gun button of the cockpit: held like the space bar. */
   public holdGun(on: boolean): void {
     if (this.gunHeld === on) return;
@@ -923,7 +1028,7 @@ export class Flight3D {
 
   public toggleNight(): void {
     if (this.phase !== "playing") return;
-    if (this.camMode !== 3) return this.float("NIGHT VISION WORKS IN THE COCKPIT", "#ffd76a", 14);
+    if (this.camMode !== 3) return this.float(this.afloat ? "NIGHT VISION WORKS AT THE HELM" : "NIGHT VISION WORKS IN THE COCKPIT", "#ffd76a", 14);
     this.nightOn = !this.nightOn;
     this.sfx.play("ui");
     this.hud(true);
@@ -967,7 +1072,7 @@ export class Flight3D {
 
   private calmInput(): void {
     this.keys.clear();
-    this.pointer = null;
+    this.pointer = this.stick = null;
     this.throttle = 0;
     this.gunHeld = this.autoFire = false;
     this.mouse.fire = false;
@@ -993,7 +1098,7 @@ export class Flight3D {
     }
     if (this.phase !== "playing") return;
     this.keys.add(e.code);
-    if (STEER_KEYS.includes(e.code)) this.dropMouse();
+    if (STEER_KEYS.includes(e.code) && !this.afloat) this.dropMouse();
     const slot = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
     if (slot) this.pickMissile(Number(slot[1]) - 1);
     if (e.code === "KeyF") this.fireMissile();
@@ -1052,7 +1157,7 @@ export class Flight3D {
     this.gLoad = 1;
     this.burn = 0;
     this.charged = false;
-    this.goHome();
+    this.goHome(true);
     this.craft.root.visible = true;
     let first = 1;
     if (import.meta.env.DEV) {
@@ -1118,10 +1223,16 @@ export class Flight3D {
   public setShip(jet: number, color: number): void {
     if (jet === this.jet && color === this.color) return;
     const swapped = this.jet !== jet;
+    const element = (this.jet === BOAT) !== (jet === BOAT);
     this.jet = jet;
     this.color = color;
     this.setCrafts();
-    this.orient();
+    if (element && this.phase === "menu") {
+      // From the air to the water, or back.
+      this.clearField();
+      this.goHome();
+      if (this.afloat) this.warmBoat();
+    } else this.orient();
     if (swapped && this.phase === "menu") {
       if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) this.arrive = 0;
       this.sfx.play("flyby", 1.1);
@@ -1140,7 +1251,10 @@ export class Flight3D {
     const at = { top: new V3(0, 1, 0), side: new V3(-1, 0, 0), front: new V3(0, 0.02, -1), hero: new V3(-0.75, 0.5, -0.9).normalize() }[view];
     const up = view === "top" ? new V3(0, 0, -1) : new V3(0, 1, 0);
     const craft = this.hangar.player(jet, color);
+    const form = FORM.value;
+    FORM.value = 1;
     const url = portrait(this.renderer, craft, this.scene.environment, w, h, at, up, view === "top" ? craft.length * 1.06 : 22);
+    FORM.value = form;
     for (const f of craft.flames) (f.material as THREE.Material).dispose();
     return url;
   }
@@ -1159,6 +1273,8 @@ export class Flight3D {
     this.world.dispose();
     for (const m of this.spareMon) m.dispose();
     this.lair.dispose();
+    this.spareFin?.dispose();
+    disposeRazorfin();
     this.cockpit.dispose();
     for (const m of this.pickupMats.values()) m.dispose();
     this.hangar.dispose();
@@ -1357,6 +1473,7 @@ export class Flight3D {
     this.fx.clear();
     this.debris.clear();
     this.vortices.clear();
+    this.world.wake.clear();
   }
 
   private beginLevel(level: number, instant: boolean): void {
@@ -1367,8 +1484,9 @@ export class Flight3D {
     this.target = Math.min(22, 5 + level * 2);
     this.spawnT = 0.5;
     // Every act opens with its own weather; after that they take turns.
-    if (instant || actForSector(level) !== actForSector(level - 1)) this.look(ACT_WEATHER[actForSector(level)], instant);
-    if (level !== 10) this.lair.order(bossFor(level));
+    if (instant || actForSector(level) !== actForSector(level - 1)) this.look((this.afloat ? BOAT_WEATHER : ACT_WEATHER)[actForSector(level)], instant);
+    if (this.afloat && instant) this.weatherT = 150;
+    if (level !== 10) this.lair.order(bossFor(level, this.afloat));
     const beat = beatForSector(level);
     this.banner = { title: `SECTOR ${String(level).padStart(2, "0")}`, sub: beat.tag, t: 0, life: 2.6, color: "#7df9ff" };
     this.say(`${beat.speaker} — ${beat.text}`, 8);
@@ -1449,13 +1567,13 @@ export class Flight3D {
   /** Some of the enemies are alive: bats in the air, serpents where there is deep water ahead. */
   private spawnBeast(): boolean {
     const n = Math.random();
-    const kind = n < 0.24 ? "serpent" : n < 0.46 && this.level >= 2 ? "bat" : null;
-    if (!kind || !this.lair.has(kind) || this.foes.filter((f) => f.lev).length >= 3) return false;
+    const kind = this.afloat ? (n < 0.3 ? "razorfin" : n < 0.5 ? "serpent" : n < 0.6 && this.level >= 2 ? "bat" : null) : n < 0.24 ? "serpent" : n < 0.46 && this.level >= 2 ? "bat" : null;
+    if (!kind || (kind !== "razorfin" && !this.lair.has(kind)) || this.foes.filter((f) => f.lev).length >= 3) return false;
     const pos = new V3();
     let ok = false;
     for (let i = 0; i < 10 && !ok; i += 1) {
       const w = this.yaw + rand(-0.6, 0.6);
-      const d = rand(750, 1100);
+      const d = this.afloat && kind !== "bat" ? rand(380, 620) : rand(750, 1100);
       pos.set(this.pos.x - Math.sin(w) * d, 0, this.pos.z - Math.cos(w) * d);
       const h = groundHeight(pos.x, pos.z);
       ok = kind === "bat" || h < -14;
@@ -1463,12 +1581,12 @@ export class Flight3D {
     }
     if (!ok) return false;
     const spec = MONSTERS[kind];
-    const mon = new Monster(kind, this.lair.get(kind), this.noise);
+    const mon = kind === "razorfin" ? new Razorfin(this.world.shared) : new Monster(kind, this.lair.get(kind), this.noise, this.world.shared);
     this.scene.add(mon.root);
-    const hp = (kind === "bat" ? 6 : 11) * (1 + (this.level - 1) * 0.2);
+    const hp = (kind === "bat" ? 6 : kind === "razorfin" ? 8 : 11) * (1 + (this.level - 1) * 0.2);
     this.foes.push({
       kind, boss: false, root: mon.root, craft: null, lev: mon, pos, dir: new V3().subVectors(this.pos, pos).setY(0).normalize(), speed: kind === "bat" ? 140 : 175, turn: kind === "bat" ? 1.05 : 1.3, roll: 0,
-      goal: new V3(), attack: true, modeT: rand(3, 6), fireT: rand(1.5, 3), burst: 0, hp, maxHp: hp, r: spec.r * spec.size, score: kind === "bat" ? 160 : 240, name: spec.name, model: spec.model, flash: 0, t: rand(0, 9), pattern: 0,
+      goal: new V3(), attack: true, modeT: rand(3, 6), fireT: rand(1.5, 3), burst: 0, hp, maxHp: hp, r: spec.r * spec.size, score: kind === "bat" ? 160 : kind === "razorfin" ? 220 : 240, name: spec.name, model: spec.model, flash: 0, t: rand(0, 9), pattern: 0,
     });
     return true;
   }
@@ -1487,14 +1605,14 @@ export class Flight3D {
       this.scene.add(craft.root);
       this.foes.push({ ...base, kind: "cantor", root: craft.root, craft, lev: null, speed: 150, turn: 0.62, r: 46, name: "CANTOR-01", model: "CHOIRMASTER" });
     } else {
-      const kind = bossFor(this.level);
+      const kind = bossFor(this.level, this.afloat);
       const spec = MONSTERS[kind];
-      const lev = new Monster(kind, this.lair.get(kind), this.noise);
+      const lev = new Monster(kind, this.lair.get(kind), this.noise, this.world.shared);
       lev.mouth = 1;
       const f: Foe = { ...base, kind, root: lev.root, craft: null, lev, speed: 60, turn: 1, r: spec.r * spec.size, name: spec.name, model: spec.model };
       this.scene.add(lev.root);
       this.foes.push(f);
-      this.station(f, 850);
+      this.station(f, this.afloat ? 460 : 850);
       pos.set(f.goal.x, spec.home === "sky" ? this.pos.y + 420 : spec.home === "sea" ? -170 : f.goal.y, f.goal.z);
       if (spec.home === "sky") lev.air = 1;
       else this.eruption(this.a.set(pos.x, Math.max(0, groundHeight(pos.x, pos.z)), pos.z), spec.r * spec.size);
@@ -1506,7 +1624,12 @@ export class Flight3D {
   /** Water or rock thrown up in a ring by something huge. */
   private eruption(at: V3, size: number): void {
     const wet = groundHeight(at.x, at.z) <= 0;
-    for (let i = 0; i < 90; i += 1) {
+    if (wet) {
+      this.surf.splash(at.x, at.z, this.time, size * 1.5);
+      this.surf.splash(at.x, at.z, this.time, size * 0.7);
+      this.sfx.play("splash", 0.6);
+    }
+    for (let i = 0; i < (wet ? 45 : 90); i += 1) {
       const w = Math.random() * 6.28;
       const k = size / 54;
       this.fx.add(PUFF.smoke, at.x + Math.cos(w) * size, at.y + 4, at.z + Math.sin(w) * size, Math.cos(w) * 70 * k, rand(40, 190) * k, Math.sin(w) * 70 * k, rand(1.4, 3), rand(16, 40) * k, wet ? "#cfe4ee" : "#8f8067");
@@ -1543,7 +1666,7 @@ export class Flight3D {
     const { size, home } = f.lev!.spec;
     const y = groundHeight(x, z);
     // In deep water they show from the waist up.
-    return Math.max(46 * size, y + (home === "mountain" || f.kind === "titan" ? 126 : 62) * size) + Math.sin(f.t * 0.8) * (y < 0 ? 5 : 1.5);
+    return Math.max(46 * size, y + (home === "mountain" || f.kind === "titan" ? 126 : 62) * size) + (y < 0 ? this.world.seaHeight(x, z, this.time) * 0.85 + Math.sin(f.t * 0.8) * 3 : Math.sin(f.t * 0.8) * 1.5);
   }
 
   private dropFoe(f: Foe): void {
@@ -1576,6 +1699,10 @@ export class Flight3D {
       }
       if (f.kind === "serpent") {
         this.updateSerpent(f, dt, dist);
+        continue;
+      }
+      if (f.kind === "razorfin") {
+        this.updateRazorfin(f, dt, dist);
         continue;
       }
       if (f.attack) attackers += 1;
@@ -1637,7 +1764,7 @@ export class Flight3D {
       f.modeT = rand(2.5, 4.5);
       for (let i = 0; i < 12; i += 1) {
         const w = this.yaw + rand(-0.5, 0.5);
-        const d = rand(380, 900);
+        const d = this.afloat ? rand(170, 420) : rand(380, 900);
         f.goal.set(this.pos.x - Math.sin(w) * d, 0, this.pos.z - Math.cos(w) * d);
         if (groundHeight(f.goal.x, f.goal.z) < -14) break;
       }
@@ -1656,32 +1783,103 @@ export class Flight3D {
     if (wet) f.pos.addScaledVector(this.b, f.speed * dt);
     else this.b.applyAxisAngle(this.spot.set(0, 1, 0), dt * 2.4);
     // Higher leaps when the player flies high, up to what a serpent can do.
-    const top = clamp(this.pos.y * 0.9, 60, 190);
+    const top = clamp(this.pos.y * 0.9, this.afloat ? 44 : 60, 190);
     const arc = Math.sin(f.t * 1.25);
     f.pos.y = arc > 0 ? arc * top - 12 : arc * 26 - 12;
     f.dir.subVectors(f.pos, from);
     if (f.dir.lengthSq() < 1e-6) f.dir.copy(this.b);
     f.dir.normalize();
     if (was < 0 !== f.pos.y < 0) {
-      for (let i = 0; i < 26; i += 1) {
-        const w = Math.random() * 6.28;
-        this.fx.add(PUFF.smoke, f.pos.x, 1, f.pos.z, Math.cos(w) * rand(8, 40), rand(18, 72), Math.sin(w) * rand(8, 40), rand(0.8, 1.6), rand(3, 9), "#d5e4ea");
-      }
-      this.sound("hit", f.pos, 0.5);
+      this.surf.splash(f.pos.x, f.pos.z, this.time, 24, this.b.x * 40, this.b.z * 40);
+      this.sound("splash", f.pos, 0.9);
     }
     // Water streams off its back.
-    if (f.pos.y > 0 && Math.random() < dt * 30) this.fx.add(PUFF.smoke, f.pos.x - f.dir.x * 20, f.pos.y - 6, f.pos.z - f.dir.z * 20, 0, -14, 0, 0.8, 3, "#d5e4ea");
+    if (f.pos.y > 0) for (let i = 0; i < 3; i += 1) if (Math.random() < dt * 45) this.fx.add(PUFF.spray, f.pos.x - f.dir.x * rand(5, 45), f.pos.y - f.dir.y * 24 - 7, f.pos.z - f.dir.z * rand(5, 45), f.dir.x * 60 + rand(-4, 4), rand(-6, 2), f.dir.z * 60 + rand(-4, 4), rand(0.8, 1.5), rand(1.6, 3.6), "#ffffff");
+    if (f.pos.y > -16 && f.pos.y < 3) this.surf.cut(dt, this.time, f.pos.x, f.pos.z, this.b.x * 60, this.b.z * 60, 15);
     lev.mouth = 1;
     lev.update(f.t, 0, f.flash);
     lev.slither(f.pos, f.dir);
     if (f.fireT <= 0 && arc > 0.55 && dist < 950 && this.stage !== "clear" && this.facing(f.pos) > -0.1) {
       const at = lev.muzzle(new V3());
-      for (let i = -1; i <= 1; i += 1) this.foeShots.push({ p: at.clone(), v: this.leadDir(at, 250, new V3()).applyAxisAngle(this.b.set(0, 1, 0), i * 0.06).multiplyScalar(250), life: 5, dmg: 1, size: 2.6 });
+      for (let i = -1; i <= 1; i += 1) this.foeShots.push({ p: at.clone(), v: this.leadDir(at, 250, new V3()).applyAxisAngle(this.b.set(0, 1, 0), i * 0.06).multiplyScalar(250), life: 5, dmg: 1, size: this.afloat ? 2.05 : 2.6 });
       this.sound("enemyShoot", at, 0.8);
       f.fireT = rand(3, 4.5);
     }
     if (dist < f.r + 9 && this.alive) {
       this.damage(f, 14, f.pos);
+      this.hitPlayer();
+    }
+  }
+
+  /** Razorfins circle the boat with the fin out of the water, then charge and leap over it with open jaws. */
+  private updateRazorfin(f: Foe, dt: number, dist: number): void {
+    const lev = f.lev!;
+    const sea = (x: number, z: number): number => this.world.seaHeight(x, z, this.time);
+    const deep = (x: number, z: number): boolean => groundHeight(x, z) < -9;
+    if (dist > 1500) {
+      // Far behind, it simply shows up again ahead.
+      for (let i = 0; i < 12; i += 1) {
+        const w = this.yaw + rand(-0.8, 0.8);
+        f.pos.set(this.pos.x - Math.sin(w) * 420, -9, this.pos.z - Math.cos(w) * 420);
+        if (deep(f.pos.x, f.pos.z)) break;
+      }
+      f.jump = undefined;
+      f.attack = false;
+    }
+    if (f.jump !== undefined) {
+      f.jump -= 40 * dt;
+      f.pos.addScaledVector(f.dir, f.speed * dt);
+      f.pos.y += f.jump * dt;
+      lev.mouth += ((dist < 90 ? 1 : 0.5) - lev.mouth) * Math.min(1, dt * 9);
+      if (Math.random() < dt * 60) this.fx.add(PUFF.spray, f.pos.x - f.dir.x * rand(0, 18), f.pos.y - 4, f.pos.z - f.dir.z * rand(0, 18), f.dir.x * f.speed * 0.7, f.jump * 0.3, f.dir.z * f.speed * 0.7, rand(0.7, 1.2), rand(1.2, 2.6), "#ffffff");
+      if (f.jump < 0 && f.pos.y < sea(f.pos.x, f.pos.z) - 1) {
+        f.jump = undefined;
+        f.attack = false;
+        f.modeT = rand(3.5, 6);
+        this.surf.splash(f.pos.x, f.pos.z, this.time, 22, f.dir.x * 40, f.dir.z * 40);
+        this.sound("splash", f.pos, 0.8);
+      }
+    } else {
+      if (f.modeT <= 0) {
+        f.attack = !f.attack && dist < 420;
+        f.modeT = f.attack ? 5 : rand(3, 5);
+        this.b.set(rand(-1, 1), 0, rand(-1, 0.3)).normalize();
+        f.goal.copy(this.b).multiplyScalar(rand(80, 140));
+      }
+      const t = clamp(dist / 130, 0, 1.4);
+      if (f.attack) this.c.copy(this.vel).multiplyScalar(t).add(this.pos);
+      else this.c.copy(f.goal).applyAxisAngle(this.b.set(0, 1, 0), this.yaw + Math.sin(f.t * 0.4) * 0.8).add(this.pos).addScaledVector(this.vel, 0.8);
+      this.c.sub(f.pos).setY(0);
+      const far = this.c.length();
+      const was = Math.atan2(f.dir.x, f.dir.z);
+      this.b.copy(f.dir).setY(0).normalize().lerp(this.c.divideScalar(Math.max(1, far)), Math.min(1, dt * (f.attack ? 3 : 2))).normalize();
+      // It never swims ashore.
+      if (!deep(f.pos.x + this.b.x * 60, f.pos.z + this.b.z * 60)) this.b.applyAxisAngle(this.spot.set(0, 1, 0), dt * 5);
+      f.dir.copy(this.b);
+      const turned = Math.atan2(f.dir.x, f.dir.z) - was;
+      f.roll += (clamp(-Math.atan2(Math.sin(turned), Math.cos(turned)) / Math.max(dt, 0.001) * 0.35, -0.7, 0.7) - f.roll) * Math.min(1, dt * 4);
+      const pace = f.attack ? 125 : clamp(this.speed * 0.8 + far * 0.35, 40, 150);
+      f.speed += (pace - f.speed) * Math.min(1, dt * 2);
+      if (deep(f.pos.x + f.dir.x * 24, f.pos.z + f.dir.z * 24)) f.pos.addScaledVector(f.dir, f.speed * dt);
+      const want = sea(f.pos.x, f.pos.z) - (f.attack ? 5.4 : 6.8);
+      f.pos.y += (want - f.pos.y) * Math.min(1, dt * 5);
+      lev.mouth += ((f.attack ? 0.35 : 0) - lev.mouth) * Math.min(1, dt * 4);
+      this.surf.cut(dt, this.time, f.pos.x + f.dir.x * 3, f.pos.z + f.dir.z * 3, f.dir.x * f.speed, f.dir.z * f.speed, 11);
+      if (f.attack && dist < 105 && dist > 40) {
+        // The leap: aimed at where the boat will be.
+        f.jump = 27;
+        f.speed = clamp(dist * 1.15 + this.speed * 0.4, 70, 150);
+        this.surf.splash(f.pos.x, f.pos.z, this.time, 18, f.dir.x * 50, f.dir.z * 50);
+        this.sound("splash", f.pos, 1.1);
+        this.sound("roar", f.pos, 1.5);
+      }
+    }
+    f.root.position.copy(f.pos);
+    this.e.set(f.jump === undefined ? 0 : -Math.atan2(f.jump, f.speed), Math.atan2(f.dir.x, f.dir.z), f.roll);
+    f.root.quaternion.slerp(this.q.setFromEuler(this.e), 1 - Math.exp(-dt * 9));
+    lev.update(f.t, f.attack ? 0.8 : 0, f.flash);
+    if (dist < f.r + 3 && this.alive && this.invuln <= 0) {
+      this.damage(f, 8, f.pos);
       this.hitPlayer();
     }
   }
@@ -1739,17 +1937,21 @@ export class Flight3D {
       // Keeps station in front of the pilot's course, so every pass gives a clean shot.
       if (f.modeT <= 0 || dist > 1500) {
         f.modeT = rand(5, 8);
-        this.station(f, 850);
+        this.station(f, this.afloat ? 420 : 850);
       }
       const speed = dist > 1500 ? 330 : 60 + rage * 50;
       this.c.subVectors(f.goal, f.pos).setY(0);
       const moving = this.c.length() > 30;
       if (moving) f.pos.addScaledVector(this.c.normalize(), speed * dt);
       f.pos.y += (this.stand(f, f.pos.x, f.pos.z) - f.pos.y) * Math.min(1, dt * 0.9);
-      if (Math.random() < dt * (moving ? 40 : 14) && groundHeight(f.pos.x, f.pos.z) < 0) {
-        // Surf breaks around its body.
-        const w = Math.random() * 6.28;
-        this.fx.add(PUFF.smoke, f.pos.x + Math.cos(w) * 34 * size, 2, f.pos.z + Math.sin(w) * 34 * size, Math.cos(w) * 16, rand(8, 26), Math.sin(w) * 16, rand(1, 1.8), rand(6, 13), "#d5e4ea");
+      if (groundHeight(f.pos.x, f.pos.z) < 0) {
+        // Surf breaks around its body, and it leans with the waves it stands in.
+        this.surf.ruffle(f.pos.x, f.pos.z, this.time, 34 * size, dt * (moving ? 44 : 20));
+        if (moving) this.surf.cut(dt, this.time, f.pos.x + this.c.x * 26 * size, f.pos.z + this.c.z * 26 * size, this.c.x * speed, this.c.z * speed, 30 * size);
+        const s = 26 * size;
+        const tilt = (dx: number, dz: number): number => (this.world.seaHeight(f.pos.x + dx, f.pos.z + dz, this.time) - this.world.seaHeight(f.pos.x - dx, f.pos.z - dz, this.time)) / (2 * s);
+        f.root.rotation.z += (clamp(tilt(s, 0), -0.2, 0.2) - f.root.rotation.z) * Math.min(1, dt * 1.6);
+        f.root.rotation.x += (clamp(-tilt(0, s), -0.2, 0.2) - f.root.rotation.x) * Math.min(1, dt * 1.6);
       }
     }
     f.root.position.copy(f.pos);
@@ -1813,7 +2015,7 @@ export class Flight3D {
   private brood(at: V3): void {
     for (const s of [-1, 1]) {
       const spec = MONSTERS.bat;
-      const lev = new Monster("bat", this.lair.get("bat"), this.noise);
+      const lev = new Monster("bat", this.lair.get("bat"), this.noise, this.world.shared);
       this.scene.add(lev.root);
       const hp = 5 + this.level;
       this.foes.push({
@@ -1996,7 +2198,7 @@ export class Flight3D {
     // Prefer open water, a little off the current course.
     for (let i = 0; i < 24; i += 1) {
       const w = this.yaw + rand(-0.5, 0.5);
-      const d = rand(1200, 1900);
+      const d = this.afloat ? rand(520, 900) : rand(1200, 1900);
       const x = this.pos.x - Math.sin(w) * d;
       const z = this.pos.z - Math.cos(w) * d;
       const h = groundHeight(x, z);
@@ -2096,7 +2298,8 @@ export class Flight3D {
     this.aimDist = Math.max(60, out.length());
     out.divideScalar(this.aimDist);
     const off = out.angleTo(this.fwd);
-    return off > GIMBAL ? out.lerp(this.fwd, 1 - GIMBAL / off).normalize() : out;
+    const reach = this.afloat ? TURRET : GIMBAL;
+    return off > reach ? out.lerp(this.fwd, 1 - reach / off).normalize() : out;
   }
 
   /** Right mouse button: locks the enemy nearest the cursor and stays on it. On empty sky it lets go. */
@@ -2189,7 +2392,9 @@ export class Flight3D {
     this.paint.set(RACK[this.rackPick].color);
     this.q.identity();
     for (let i = 0; i < 2; i += 1) {
-      this.m2.compose(this.a.set(i ? 3.1 : -3.1, -0.72, 1.2), this.q, this.b.setScalar(0.72)).premultiply(this.craft.root.matrixWorld);
+      if (this.afloat) this.a.set(i ? 2.62 : -2.62, 2.48, 5);
+      else this.a.set(i ? 3.1 : -3.1, -0.72, 1.2);
+      this.m2.compose(this.a, this.q, this.b.setScalar(0.72)).premultiply(this.craft.root.matrixWorld);
       this.loaded.setMatrixAt(i, this.m2);
       this.loaded.setColorAt(i, this.paint);
     }
@@ -2205,7 +2410,7 @@ export class Flight3D {
 
   private launch(target: Foe | null, dmg: number, splash: number, spin: number, kind?: MissileId): void {
     const v = this.fwd.clone().multiplyScalar(this.speed + 60);
-    this.a.set(Math.cos(spin) * 55, Math.sin(spin) * 40 + 8, 0).applyQuaternion(this.craft.root.quaternion);
+    this.a.set(Math.cos(spin) * 55, Math.sin(spin) * 40 + (this.afloat ? 34 : 8), 0).applyQuaternion(this.craft.root.quaternion);
     this.missiles.push({ p: this.pos.clone().addScaledVector(this.a, 0.06), v: v.add(this.a), life: 4.6, dmg, splash, target, smoke: 0, heavy: false, kind, ...this.colours() });
   }
 
@@ -2228,7 +2433,9 @@ export class Flight3D {
   }
 
   private launchBig(dir: V3, target: Foe | null, dmg: number, splash: number, kind?: MissileId): void {
-    const p = this.pos.clone().addScaledVector(dir, 9).add(this.a.set(0, -2, 0));
+    // From the deck it climbs away from the waves first.
+    if (this.afloat) dir.setY(Math.max(dir.y, 0.16)).normalize();
+    const p = this.pos.clone().addScaledVector(dir, 9).add(this.a.set(0, this.afloat ? 1.5 : -2, 0));
     // With nothing to chase it flies straight ahead and goes off.
     this.missiles.push({ p, v: dir.clone().multiplyScalar(this.speed + 220), life: target ? 5 : 2.2, dmg, splash, target, smoke: 0, heavy: true, kind, ...this.colours() });
     this.shake = Math.max(this.shake, 0.8);
@@ -2290,12 +2497,16 @@ export class Flight3D {
         const at = dir.clone().multiplyScalar(this.aimDist).add(this.pos);
         const dmg = (0.95 + this.weapon * 0.2) * s.cannonDmgMul * this.power;
         for (const side of this.weapon >= 4 ? [-5.2, -2.6, 2.6, 5.2] : [-2.6, 2.6]) {
-          this.b.set(side, -0.4, 0).applyQuaternion(this.craft.root.quaternion).add(this.pos);
+          if (this.craft.boat) this.craft.boat.gun.localToWorld(this.b.set(Math.sign(side) * 0.3, Math.abs(side) > 3 ? 0.3 : 0.04, 4));
+          else this.b.set(side, -0.4, 0).applyQuaternion(this.craft.root.quaternion).add(this.pos);
           // Each barrel points at the same spot, so both streams meet on the target.
           this.shoot(dir.subVectors(at, this.b).normalize(), this.weapon >= 4 ? dmg * 0.62 : dmg, 0.42, this.b);
         }
         this.shots += 1;
-        this.fx.add(PUFF.glow, this.pos.x + this.fwd.x * 10, this.pos.y + this.fwd.y * 10, this.pos.z + this.fwd.z * 10, this.vel.x * 2.2, this.vel.y * 2.2, this.vel.z * 2.2, 0.05, 1.6, "#7de8ff");
+        if (this.craft.boat) {
+          this.craft.boat.gun.localToWorld(this.b.set(0, 0.04, -3.6));
+          this.fx.add(PUFF.glow, this.b.x, this.b.y, this.b.z, this.vel.x, this.vel.y, this.vel.z, 0.05, 1.5, "#ffd9a0");
+        } else this.fx.add(PUFF.glow, this.pos.x + this.fwd.x * 10, this.pos.y + this.fwd.y * 10, this.pos.z + this.fwd.z * 10, this.vel.x * 2.2, this.vel.y * 2.2, this.vel.z * 2.2, 0.05, 1.6, "#7de8ff");
         this.sfx.play("shoot", rand(0.94, 1.06));
       }
     }
@@ -2417,9 +2628,9 @@ export class Flight3D {
         break;
       }
       s.p.addScaledVector(s.v, dt);
-      if (!gone && s.p.y < 1) {
+      if (!gone && (this.afloat ? s.p.y < 9 && s.life < 1.1 && s.p.y < this.world.seaHeight(s.p.x, s.p.z, this.time) : s.p.y < 1)) {
         gone = true;
-        this.fx.add(PUFF.smoke, s.p.x, 1, s.p.z, 0, 26, 0, 0.6, 4, "#d8e8f0");
+        for (let j = 0; j < 3; j += 1) this.fx.add(PUFF.spray, s.p.x, Math.max(0, s.p.y), s.p.z, rand(-3, 3), rand(9, 22), rand(-3, 3), rand(0.7, 1.2), rand(1.4, 2.8), "#ffffff");
       } else if (!gone && s.p.y < 720 && i % 3 === 0 && s.p.y < groundHeight(s.p.x, s.p.z)) {
         gone = true;
         this.fx.add(PUFF.smoke, s.p.x, s.p.y + 2, s.p.z, 0, 12, 0, 0.9, 5, "#8a7a62");
@@ -2440,7 +2651,7 @@ export class Flight3D {
         this.hitPlayer();
         s.life = 0;
       }
-      if (s.life <= 0 || s.p.y < 0) this.foeShots.splice(i, 1);
+      if (s.life <= 0 || s.p.y < (this.afloat ? -5 : 0)) this.foeShots.splice(i, 1);
       else this.foeTracers.push(s.p, s.v, s.size, orb ? s.size : 7);
     }
     this.foeTracers.end();
@@ -2462,7 +2673,7 @@ export class Flight3D {
         if (hit) r.p.copy(this.a);
       }
       const buoy = r.heavy ? this.buoys.find((b) => this.c.copy(b.root.position).setY(b.root.position.y + 14).distanceTo(r.p) < 26) : undefined;
-      if (hit || buoy || r.life <= 0 || r.p.y < 0 || r.p.y < groundHeight(r.p.x, r.p.z)) {
+      if (hit || buoy || r.life <= 0 || r.p.y < (this.afloat ? -3 : 0) || r.p.y < groundHeight(r.p.x, r.p.z)) {
         this.missiles.splice(i, 1);
         const at = r.p.clone();
         if (this.chase?.m === r) {
@@ -2598,7 +2809,182 @@ export class Flight3D {
 
   /* -------------------------------- Flight -------------------------------- */
 
+  /** Heading with the most open water ahead, towards the sun if there is a choice: the sunset belongs in the first picture. */
+  private openSea(x: number, z: number): number {
+    const sun = LOOKS[0].sun;
+    const glow = Math.atan2(-sun[0], -sun[2]);
+    let [best, top] = [this.homeYaw, -1e9];
+    for (let i = 0; i < 48; i += 1) {
+      const w = (i / 48) * Math.PI * 2;
+      let d = 60;
+      while (d < 2600 && groundHeight(x - Math.sin(w) * d, z - Math.cos(w) * d) < -7) d += 40;
+      const v = Math.min(d, 1800) + Math.cos(w - glow) * 900;
+      if (v > top) [best, top] = [w, v];
+    }
+    return best;
+  }
+
+  /** Copies the boat's place and attitude. The guns look where the turret points. */
+  private board(): void {
+    const b = this.ship;
+    this.yaw = b.yaw;
+    this.speed = Math.max(0, b.speed);
+    this.vel.copy(b.vel);
+    this.e.set(b.pitch, b.yaw, b.roll);
+    const { root, boat } = this.craft;
+    root.quaternion.setFromEuler(this.e);
+    root.position.copy(b.pos);
+    this.pos.copy(b.pos);
+    this.pos.y += 2.4;
+    const w = b.yaw + this.gunYaw;
+    this.fwd.set(-Math.sin(w) * Math.cos(this.pitch), Math.sin(this.pitch), -Math.cos(w) * Math.cos(this.pitch));
+    if (!boat) return;
+    const v = this.a.copy(this.fwd).applyQuaternion(this.q.copy(root.quaternion).invert());
+    boat.gun.rotation.set(Math.asin(clamp(v.y, -0.25, 0.95)), Math.atan2(-v.x, -v.z), 0, "YXZ");
+  }
+
+  /** Steers around land: warns early, and turns the wheel itself when the player does nothing. */
+  private steerClear(ix: number, dt: number): number {
+    const free = (w: number): number => {
+      const end = Math.max(170, this.speed * 4.4);
+      for (let d = 24; d < end; d += 24) if (groundHeight(this.pos.x - Math.sin(w) * d, this.pos.z - Math.cos(w) * d) > -3) return d;
+      return 1e4;
+    };
+    const ahead = free(this.yaw);
+    const near = Math.max(110, this.speed * 3);
+    this.pullUp = clamp(this.pullUp + (ahead < near ? 5 : -4) * dt, 0, 1);
+    if (ahead > near * 1.35) return ix;
+    let [left, right] = [0, 0];
+    for (const w of [0.3, 0.7, 1.2]) {
+      left += Math.min(900, free(this.yaw + w));
+      right += Math.min(900, free(this.yaw - w));
+    }
+    if (Math.abs(ix) > 0.55 && ahead > near * 0.4) return ix;
+    return clamp(ix * 0.4 + (left > right ? -1 : 1) * (1.5 - ahead / (near * 1.35)), -1, 1);
+  }
+
+  /** Turns the turret: to the cursor, or else by itself to the best target within its reach. */
+  private turnGun(dt: number): void {
+    const wrap = (v: number): number => Math.atan2(Math.sin(v), Math.cos(v));
+    let [w, up] = [0, 0.03];
+    let rate = 5;
+    if (this.mouse.on && !this.chase) {
+      this.sight();
+      this.a.copy(this.eye).addScaledVector(this.ray, 800).sub(this.pos);
+      [w, up, rate] = [wrap(Math.atan2(-this.a.x, -this.a.z) - this.yaw), Math.atan2(this.a.y, Math.hypot(this.a.x, this.a.z)), 14];
+    } else {
+      let best = Infinity;
+      const look = (p: V3, bonus: number): void => {
+        const [dx, dy, dz] = [p.x - this.pos.x, p.y - this.pos.y, p.z - this.pos.z];
+        const flat = Math.hypot(dx, dz);
+        const turn = wrap(Math.atan2(-dx, -dz) - this.yaw);
+        if (flat > LOCK_RANGE || Math.abs(turn) > TURRET) return;
+        const cost = flat + Math.abs(turn) * 420 - bonus;
+        if (cost < best) [best, w, up] = [cost, turn, Math.atan2(dy, flat)];
+      };
+      for (const f of this.foes) look(this.lead(this.pos, f, 950, this.c), f === this.pinned ? 3000 : f === this.lock ? 260 : 0);
+      if (best === Infinity) for (const b of this.buoys) look(this.c.copy(b.root.position).setY(b.root.position.y + 14), 0);
+    }
+    const k = 1 - Math.exp(-dt * rate);
+    this.gunYaw += (clamp(w, -TURRET, TURRET) - this.gunYaw) * k;
+    this.pitch += (clamp(up, -0.09, 0.95) - this.pitch) * k;
+  }
+
+  /** One step of the boat: helm, engine, waves, leaps and landings. */
+  private sail(dt: number): void {
+    const b = this.ship;
+    const gas = this.keys.has("KeyW") || this.keys.has("ArrowUp");
+    const boost = !this.chase && (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.throttle > 0);
+    this.updateNitro(boost, dt);
+    const brake = this.keys.has("KeyX") || this.keys.has("KeyS") || this.keys.has("ArrowDown") || this.throttle < 0;
+    const want = this.burning ? KNOTS.nitro : boost || gas ? KNOTS.full : brake ? KNOTS.slow : KNOTS.cruise;
+    const before = b.speed;
+    b.update(dt, { steer: this.steerX, want, push: this.burning ? 1.4 : want === KNOTS.slow ? 2 : 0.9 });
+    this.sfx.setThrust(clamp(b.speed / 130, 0.15, 0.9) * (b.wet > 0 ? 1 : 1.15), this.burn * 0.8);
+    this.gLoad += (1 + Math.abs(this.steerX) * this.speed * 0.03 - this.gLoad) * Math.min(1, dt * 6);
+    this.load = 0;
+    if (b.air > 0) this.leap = Math.max(this.leap, b.lift);
+    if (b.slam > 0) {
+      if (b.slam > 4) {
+        this.shake = Math.max(this.shake, clamp(b.slam / 22, 0.15, 0.75));
+        this.sfx.play("splash", clamp(1.3 - b.slam / 30, 0.7, 1.2));
+      }
+      if (this.leap > 4.6) {
+        const gain = Math.round(this.leap * 6) * 5;
+        this.addScore(gain);
+        this.float(`BIG AIR ${this.leap.toFixed(1)} M  +${gain}`, "#7df9ff", 17);
+      }
+      this.leap = 0;
+    }
+    // Running up a beach at speed hurts.
+    if (b.aground && !this.ashore && before > 34) {
+      this.hitPlayer();
+      this.shake = Math.max(this.shake, 1);
+    }
+    this.ashore = b.aground;
+    this.turnGun(dt);
+    this.board();
+    GAUGES.set(clamp(this.speed / KNOTS.nitro, 0, 1) * 0.96, this.nitro, this.charge, this.hull / this.maxHull);
+    this.surf.hull(dt, this.time, b, this.craft.root, this.burn);
+    b.slam = 0;
+    if (this.hull === 1 && Math.random() < dt * 30) this.fx.add(PUFF.smoke, this.pos.x, this.pos.y + 1, this.pos.z, this.vel.x * 0.6, 6, this.vel.z * 0.6, 1.4, 3, "#23262e");
+    this.flames(this.craft, 0.1 + this.burn * 2);
+    for (const f of this.craft.flames) f.visible = this.burn > 0.03;
+    if (this.burn > 0.05) this.nitroFire(dt);
+    this.craft.root.visible = this.alive && (this.invuln <= 0 || this.hurt <= 0 || Math.sin(this.time * 38) > -0.4);
+  }
+
+  /** Gets the reef hunter and the first sea boss ready while the player is still in the menu. */
+  private warmBoat(): void {
+    if (!this.spareFin) {
+      this.spareFin = new Razorfin(this.world.shared);
+      this.cold.push({ root: this.spareFin.root, age: -1 });
+    }
+    this.lair.order("brine");
+  }
+
+  /**
+   * Builds the shaders of things that will appear later. The driver works on them next to the
+   * running game; once done they are drawn once, unseen, so that their first real picture is quick.
+   */
+  private thaw(dt: number): void {
+    if (!this.boatKnown && this.cold.length === 0 && this.phase === "menu" && this.time > 2) {
+      // The paint shop keeps the materials, so picking the boat later is quick.
+      this.boatKnown = true;
+      if (!this.afloat) this.cold.push({ root: this.hangar.player(BOAT, this.color).root, age: -1 });
+    }
+    const c = this.cold[0];
+    if (!c) return;
+    const r = this.renderer;
+    if (c.age < 0) {
+      c.age = 0;
+      // Shaders depend on the target they are drawn into.
+      r.setRenderTarget(this.composer.renderTarget1);
+      r.compile(c.root, this.camera, this.scene);
+      r.setRenderTarget(null);
+      return;
+    }
+    let ready = true;
+    c.root.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (!m) return;
+      for (const one of Array.isArray(m) ? m : [m]) {
+        const p = (r.properties.get(one) as { currentProgram?: { isReady(): boolean } }).currentProgram;
+        if (p && !p.isReady()) ready = false;
+      }
+    });
+    if (!ready && (c.age += dt) < 8) return;
+    this.cold.shift();
+    c.root.position.copy(this.camera.position).addScaledVector(this.camera.getWorldDirection(this.b), 80);
+    this.scene.add(c.root);
+    r.setRenderTarget(this.composer.renderTarget1);
+    r.render(this.scene, this.camera);
+    r.setRenderTarget(null);
+    this.scene.remove(c.root);
+  }
+
   private orient(): void {
+    if (this.afloat) return this.board();
     this.e.set(this.pitch, this.yaw, this.roll);
     this.craft.root.quaternion.setFromEuler(this.e);
     this.craft.root.position.copy(this.pos);
@@ -2608,7 +2994,9 @@ export class Flight3D {
 
   /** Where the nose points on the screen, in canvas pixels. */
   private nose(out: V3): V3 {
-    this.project(this.b.copy(this.pos).addScaledVector(this.fwd, 900), out);
+    if (this.afloat) this.b.set(-Math.sin(this.yaw) * 900, 0, -Math.cos(this.yaw) * 900).add(this.pos);
+    else this.b.copy(this.pos).addScaledVector(this.fwd, 900);
+    this.project(this.b, out);
     return out;
   }
 
@@ -2622,6 +3010,11 @@ export class Flight3D {
       ix = ix || curve((this.pointer.x - this.pointer.x0) / reach);
       iy = iy || curve((this.pointer.y0 - this.pointer.y) / reach);
     }
+    if (this.stick) {
+      const curve = (v: number): number => Math.sign(v) * Math.min(1, Math.abs(v)) ** 1.4;
+      ix = ix || curve(this.stick.x);
+      iy = iy || curve(this.stick.y);
+    }
     const m = this.mouse;
     if (m.away >= 0 && (m.away += dt) > 1.5) {
       // The cursor left the window: fly straight until it comes back.
@@ -2630,14 +3023,15 @@ export class Flight3D {
     }
     // The jet holds its course while the camera follows a missile.
     if (this.chase) ix = iy = 0;
-    const byMouse = m.on && !this.pointer && !this.chase;
+    const byMouse = m.on && !this.pointer && !this.stick && !this.chase;
     if (byMouse) {
       // The jet turns until its nose is under the cursor.
       m.grip = Math.min(1, m.grip + dt * 1.4);
       const nose = this.nose(this.a);
       const reach = Math.min(this.W, this.H) * 0.34;
       const curve = (v: number): number => Math.sign(v) * Math.min(1, Math.max(0, Math.abs(v) - 0.03)) ** 1.3 * m.grip;
-      ix = curve((m.x - nose.x) / reach);
+      // At the helm, A and D may steer while the mouse aims.
+      if (!this.afloat || !ix) ix = curve((m.x - nose.x) / reach);
       iy = curve((nose.y - m.y) / reach);
     }
     // Any steering of your own takes over from the auto pilot for as long as it lasts.
@@ -2648,9 +3042,11 @@ export class Flight3D {
       if (!this.firing()) this.release();
     }
     this.autoFire = aimed;
+    if (this.afloat) ix = this.steerClear(ix, dt);
     const ease = Math.min(1, dt * (byMouse ? 8 : 5.5));
     this.steerX += (clamp(ix, -1, 1) - this.steerX) * ease;
     this.steerY += (clamp(iy, -1, 1) - this.steerY) * ease;
+    if (this.afloat) return this.sail(dt);
 
     const boost = !this.chase && (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.throttle > 0);
     this.updateNitro(boost, dt);
@@ -2735,6 +3131,7 @@ export class Flight3D {
     const f = this.floorAt(at.x, at.z);
     const gap = at.y - f.y;
     if (gap > size * 1.6) return;
+    if (f.wet && gap < size * 0.8) this.surf.splash(at.x, at.z, this.time, size * 0.9);
     const k = 1 - Math.max(0, gap) / (size * 1.6);
     const n = Math.round((8 + size * 0.3) * k);
     for (let i = 0; i < n; i += 1) {
@@ -2803,9 +3200,9 @@ export class Flight3D {
       const [side, up, behind] = DRONE_SLOTS[this.pipMode][i];
       this.a.set(side, up + Math.sin(this.time * 1.3 + i * 2) * 1.5, behind).applyAxisAngle(this.b.set(0, 1, 0), this.yaw).add(this.pos);
       // The camera's place behind the jet stays free, and so does the ground.
-      this.a.y = Math.max(this.a.y, Math.max(0, groundHeight(this.a.x, this.a.z)) + 9);
+      this.a.y = Math.max(this.a.y, Math.max(0, groundHeight(this.a.x, this.a.z)) + (this.afloat ? 15 : 9));
       at.addScaledVector(this.vel, dt).lerp(this.a, 1 - Math.exp(-dt * 3.4));
-      this.e.set(this.pitch * 0.8, this.yaw, this.roll * 0.9 + Math.sin(this.time * 0.9 + i * 2) * 0.06);
+      this.e.set(this.afloat ? 0 : this.pitch * 0.8, this.yaw, this.roll * 0.9 + Math.sin(this.time * 0.9 + i * 2) * 0.06);
       const turn = this.droneQ[i].slerp(this.q.setFromEuler(this.e), 1 - Math.exp(-dt * 4));
       this.drones.put(i, at, turn, DRONE_SIZE, tint, this.time);
       DRONE_TIPS.forEach((t, j) => this.vortices.trace(2 + i * 2 + j, this.c.copy(t).multiplyScalar(DRONE_SIZE).applyQuaternion(turn).add(at), this.time, Math.max(0.22, this.load), Math.max(3.5, this.speed / 38)));
@@ -2849,8 +3246,8 @@ export class Flight3D {
           this.float("FIELD REPAIR · HULL +1", "#7df9ff", 17);
         }
         const line = BOSS_LINES[actForSector(this.level)];
-        this.banner = { title: "WARNING", sub: this.level === 10 ? "CANTOR-01 INBOUND" : { sea: "SOMETHING IS SURFACING", mountain: "SOMETHING IS ON THE MOUNTAIN", sky: "SOMETHING IS IN THE CLOUDS" }[MONSTERS[bossFor(this.level)].home], t: 0, life: 2.6, color: "#ff5a4a" };
-        this.say(this.level === 10 ? `${line.speaker} — ${line.text}` : MONSTER_LINES[bossFor(this.level)] ?? `${line.speaker} — ${line.text}`, 6.4);
+        this.banner = { title: "WARNING", sub: this.level === 10 ? "CANTOR-01 INBOUND" : { sea: "SOMETHING IS SURFACING", mountain: "SOMETHING IS ON THE MOUNTAIN", sky: "SOMETHING IS IN THE CLOUDS" }[MONSTERS[bossFor(this.level, this.afloat)].home], t: 0, life: 2.6, color: "#ff5a4a" };
+        this.say(this.level === 10 ? `${line.speaker} — ${line.text}` : MONSTER_LINES[bossFor(this.level, this.afloat)] ?? `${line.speaker} — ${line.text}`, 6.4);
         this.sfx.play("klaxon");
       }
     }
@@ -2955,8 +3352,11 @@ export class Flight3D {
         this.updateShots(dt);
       }
     }
-    this.world.stream(this.pos.x + this.fwd.x * 500, this.pos.z + this.fwd.z * 500, 1);
+    if (this.afloat) this.world.stream(this.pos.x - Math.sin(this.yaw) * 400, this.pos.z - Math.cos(this.yaw) * 400, 1);
+    else this.world.stream(this.pos.x + this.fwd.x * 500, this.pos.z + this.fwd.z * 500, 1);
+    if (this.afloat || this.foes.some((f) => f.lev?.spec.home === "sea")) this.world.horizon.scan(this.pos.x, this.pos.z, 2);
     this.lair.work(2.5);
+    this.thaw(dt);
     this.moveCamera(dt);
     const menu = this.phase === "menu";
     this.poster.plate.visible = menu;
@@ -2967,7 +3367,9 @@ export class Flight3D {
       const tint = (SHIP_COLORS[this.color] ?? SHIP_COLORS[0]).trim[1];
       this.poster.pose({ rockets: this.rockets, carriers: this.carriers, beads: this.beads, drones: this.drones, vortices: this.vortices, fx: this.fx }, this.craft, this.camera, this.vel, this.time, dt, (1 - this.arrive) ** 3, tint, this.yaw);
     }
-    const inside = this.camMode === 3 && !this.chase && this.alive && (this.phase === "playing" || this.phase === "paused");
+    const first = this.camMode === 3 && !this.chase && this.alive && (this.phase === "playing" || this.phase === "paused");
+    const inside = first && !this.afloat;
+    if (this.craft.boat) this.craft.boat.pilot.visible = !first;
     this.cockpit.root.visible = inside;
     if (inside) {
       this.craft.root.visible = false;
@@ -3001,20 +3403,23 @@ export class Flight3D {
     this.hangar.flameTime.value = this.time;
     const u = this.final.uniforms;
     u.uTime.value = this.time % 10;
-    u.uBoost.value = this.phase === "playing" && !this.chase ? clamp((this.speed - CRUISE * 1.25) / 120, 0, 1) + this.burn * 0.8 : 0;
+    u.uBoost.value = this.phase === "playing" && !this.chase ? clamp(this.afloat ? (this.speed - 100) / 90 : (this.speed - CRUISE * 1.25) / 120, 0, 1) + this.burn * 0.8 : 0;
     u.uHurt.value = this.hurt * 0.7;
     u.uGold.value = this.gold;
-    u.uNight.value += ((inside && this.nightOn ? 1 : 0) - u.uNight.value) * Math.min(1, dt * 7);
+    u.uNight.value += ((first && this.nightOn ? 1 : 0) - u.uNight.value) * Math.min(1, dt * 7);
     if (u.uNight.value < 0.004) u.uNight.value = 0;
     this.camera.updateMatrixWorld();
+    this.world.wake.render(this.renderer, this.time, this.camera.position.x * 0.4 + this.pos.x * 0.6 - Math.sin(this.yaw) * 60, this.camera.position.z * 0.4 + this.pos.z * 0.6 - Math.cos(this.yaw) * 60);
     // The mirror picture is soft and rippled: every second frame is enough.
     this.odd = !this.odd;
-    if (this.odd || !this.camReady || this.chase) this.world.reflect(this.renderer, this.camera, [this.fx.mesh, this.vortices.mesh, this.debris.mesh, this.cockpit.root, this.poster.plate]);
+    this.tick += 1;
+    const phone = detail.phone;
+    if ((phone ? this.tick % (detail.mirrorEvery + this.lean * 2) === 0 : this.odd) || !this.camReady || this.chase) this.world.reflect(this.renderer, this.camera, [this.fx.mesh, this.vortices.mesh, this.debris.mesh, this.cockpit.root, this.poster.plate]);
     this.rays.beams = this.world.beamsNear(this.camera.position, this.rays.beamPos, this.rays.beamDir);
     this.world.vapour.render(this.renderer, this.camera);
     this.rays.clouds = this.world.vapour.picture;
     this.shutter(dt);
-    this.deck.render(this.renderer, this.scene.environment, this.input, this.phase === "playing", this.rackPick, this.rackT.map((t, i) => 1 - Math.max(0, t) / RACK[i].reload), this.time, dt, this.calm.matches, this.odd);
+    this.deck.render(this.renderer, this.scene.environment, this.input, this.phase === "playing", this.rackPick, this.rackT.map((t, i) => 1 - Math.max(0, t) / RACK[i].reload), this.time, dt, this.calm.matches, phone ? this.tick % detail.deckEvery !== 1 : this.odd);
     if (menu) {
       const gone = this.pos.distanceTo(this.home) / this.speed;
       u.uExposure.value = this.exposure * clamp(Math.min(gone + 0.15, LAP / this.speed - gone), 0, 1);
@@ -3049,8 +3454,9 @@ export class Flight3D {
 
   /** Menu flight: a steady cruise out of the sunset. */
   private cruise(dt: number): void {
-    this.speed = 30;
     this.menuT += dt;
+    if (this.afloat) return this.moor(dt);
+    this.speed = 30;
     // The camera sits ahead of the jet and a little to its side.
     this.yaw = this.menuView + Math.PI - 2.5;
     this.arrive = Math.min(1, this.arrive + dt / 1.15);
@@ -3063,9 +3469,43 @@ export class Flight3D {
     this.orient();
     this.pos.addScaledVector(this.vel, dt);
     this.pos.y = this.home.y;
+    this.nextLap(dt);
+    // Dragging turns the jet itself, so the sunset stays behind it.
+    this.a.set(Math.cos(this.menuView), 0, -Math.sin(this.menuView));
+    this.craft.root.quaternion.multiply(this.q.setFromAxisAngle(this.b.set(0, 1, 0), this.spin)).premultiply(this.q.setFromAxisAngle(this.a, this.tilt));
+    this.craft.root.position.copy(this.pos);
+    this.flames(this.craft, 1 + late * 2.4);
+  }
+
+  /** The boat in the menu: it runs slowly through the evening sea. A newly picked one is bent out of a stack of boxes first. */
+  private moor(dt: number): void {
+    this.arrive = Math.min(1, this.arrive + dt / 3);
+    this.spinV *= Math.exp(-dt * 3.2);
+    this.spin -= this.spinV * dt * 0.35;
+    const k = clamp((this.arrive - 0.22) / 0.5, 0, 1);
+    FORM.value = k * k * (3 - 2 * k);
+    const fit = clamp((this.arrive - 0.6) / 0.3, 0, 1);
+    const { extras } = this.craft.boat!;
+    extras.visible = fit > 0;
+    extras.scale.setScalar(Math.max(0.001, 1 - (1 - fit) ** 3));
+    const w = this.menuView + Math.PI - 2.3;
+    this.ship.yaw = w;
+    this.ship.update(dt, { steer: 0, want: 24, push: 0.9 });
+    this.turnGun(dt);
+    this.board();
+    for (const f of this.craft.flames) f.visible = false;
+    if (FORM.value > 0.9) this.surf.hull(dt, this.time, this.ship, this.craft.root, 0);
+    this.ship.slam = 0;
+    this.nextLap(dt);
+    this.yaw = w;
+    this.craft.root.quaternion.premultiply(this.q.setFromAxisAngle(this.b.set(0, 1, 0), this.spin));
+  }
+
+  private nextLap(dt: number): void {
     if (this.pos.distanceTo(this.home) > LAP) {
       this.fx.clear();
       this.vortices.clear();
+      this.world.wake.clear();
       this.goHome();
       // The picture is black for a moment here: another weather takes over.
       this.look(MENU_SKIES[(this.lap += 1) % MENU_SKIES.length], true);
@@ -3077,11 +3517,6 @@ export class Flight3D {
       this.lightning(at.clone().setY(this.home.y + 300), at, 5, 0.35);
       this.world.flash = this.calm.matches ? 0.12 : 0.6;
     }
-    // Dragging turns the jet itself, so the sunset stays behind it.
-    this.a.set(Math.cos(this.menuView), 0, -Math.sin(this.menuView));
-    this.craft.root.quaternion.multiply(this.q.setFromAxisAngle(this.b.set(0, 1, 0), this.spin)).premultiply(this.q.setFromAxisAngle(this.a, this.tilt));
-    this.craft.root.position.copy(this.pos);
-    this.flames(this.craft, 1 + late * 2.4);
   }
 
   private moveCamera(dt: number): void {
@@ -3095,12 +3530,18 @@ export class Flight3D {
       const flat = Math.cos(lift) * d;
       cam.position.set(this.pos.x + Math.sin(w) * flat, this.pos.y + Math.sin(lift) * d, this.pos.z + Math.cos(w) * flat);
       cam.up.set(0, 1, 0);
-      const late = (1 - this.arrive) ** 3;
-      // While a new jet arrives, it closes in from behind the frame.
-      cam.lookAt(this.a.copy(this.pos).addScaledVector(this.fwd, late * 30));
+      if (this.afloat) {
+        // The camera keeps its height while the boat rides the waves.
+        cam.position.y = Math.max(3 + Math.sin(lift) * d, this.world.seaHeight(cam.position.x, cam.position.z, this.time) + 3);
+        cam.lookAt(this.a.copy(this.pos).setY(3));
+      } else {
+        const late = (1 - this.arrive) ** 3;
+        // While a new jet arrives, it closes in from behind the frame.
+        cam.lookAt(this.a.copy(this.pos).addScaledVector(this.fwd, late * 30));
+      }
       cam.fov = 46;
       // Sit the jet in the gap between the title, the specs and the hangar strip.
-      cam.setViewOffset(this.W, this.H, tall ? 0 : this.W * 0.03, tall ? this.H * 0.075 : -this.H * 0.1, this.W, this.H);
+      cam.setViewOffset(this.W, this.H, tall ? 0 : this.W * 0.03, tall ? this.H * 0.075 : -this.H * (this.afloat ? 0.03 : 0.1), this.W, this.H);
       this.camReady = false;
       return;
     }
@@ -3110,6 +3551,7 @@ export class Flight3D {
       if (this.phase === "playing" && this.followMissile(this.chase, dt)) return;
       this.endChase();
     }
+    if (this.afloat) return this.ride(dt);
     if (this.camMode === 3) return this.sitInside(dt);
     const [back, up, fov] = [[27, 7.6, 62], [40, 11, 68], [19, 5.2, 58]][this.camMode];
     this.e.set(this.pitch * 0.92, this.yaw, this.roll * 0.3);
@@ -3126,6 +3568,37 @@ export class Flight3D {
     cam.quaternion.copy(this.camQuat);
     // On tall phone screens widen the view, so enemies at the sides stay visible.
     cam.fov = fov + rush * 9 + this.burn * 11 + (this.W < this.H ? 14 : 0);
+    cam.updateProjectionMatrix();
+  }
+
+  /** The boat's camera: level behind the stern, so that every leap shows. Or through the eyes of the one at the helm. */
+  private ride(dt: number): void {
+    const cam = this.camera;
+    const b = this.ship;
+    const cut = !this.camReady;
+    this.camReady = true;
+    const s = this.shake * this.shake * 1.1;
+    const tall = this.W < this.H;
+    if (this.camMode === 3) {
+      this.q.setFromEuler(this.e.set(b.pitch * 0.6 - 0.02, b.yaw, b.roll * 0.55));
+      if (cut) this.camQuat.copy(this.q);
+      else this.camQuat.slerp(this.q, 1 - Math.exp(-dt * 12));
+      this.camPos.set(-0.62, 2.95, 1.05).applyQuaternion(this.craft.root.quaternion).add(b.pos);
+      cam.fov = 74 + this.burn * 9 + (tall ? 12 : 0);
+    } else {
+      const [back, up, fov] = [[27, 8.8, 60], [40, 13.5, 64], [20, 6.6, 58]][this.camMode];
+      const turn = Math.atan2(Math.sin(b.yaw - this.camYaw), Math.cos(b.yaw - this.camYaw));
+      this.camYaw += cut ? turn : turn * (1 - Math.exp(-dt * 3.6));
+      this.camY += (b.pos.y - this.camY) * (cut ? 1 : 1 - Math.exp(-dt * 1.7));
+      const rush = clamp((this.speed - KNOTS.cruise) / 50, -0.7, 1);
+      this.camQuat.setFromEuler(this.e.set(-0.15, this.camYaw, b.roll * 0.2));
+      this.camPos.set(0, up, back + rush * 3 + this.burn * 5).applyAxisAngle(this.a.set(0, 1, 0), this.camYaw);
+      this.camPos.add(this.a.set(b.pos.x, this.camY, b.pos.z));
+      this.camPos.y = Math.max(this.camPos.y, this.world.seaHeight(this.camPos.x, this.camPos.z, this.time) + 3.4, groundHeight(this.camPos.x, this.camPos.z) + 6);
+      cam.fov = fov + rush * 7 + this.burn * 10 + (tall ? 14 : 0);
+    }
+    cam.position.copy(this.camPos).add(this.a.set(rand(-s, s), rand(-s, s), rand(-s, s)));
+    cam.quaternion.copy(this.camQuat);
     cam.updateProjectionMatrix();
   }
 
@@ -3183,6 +3656,7 @@ export class Flight3D {
   /** Lowers the render resolution when frames run long, and raises it again when they don't. */
   private tune(raw: number): void {
     if ((this.phase !== "playing" && this.phase !== "menu") || document.hidden || raw > 0.25) return;
+    if (detail.phone) return this.tunePhone(raw);
     if (raw > 0.0195) this.slow += raw > 0.0225 ? 1.5 : 1;
     else this.slow = Math.max(0, this.slow - 0.5);
     this.fast = raw < 0.0125 ? this.fast + 1 : Math.max(0, this.fast - 4);
@@ -3190,6 +3664,44 @@ export class Flight3D {
     else if (this.fast > 900 && this.scale < 1) this.scale = Math.min(1, this.scale + 0.1);
     else return;
     this.slow = this.fast = 0;
+    this.resize();
+  }
+
+  /**
+   * Phones hold a steady rate first and get sharper only when there is room: the picture drops
+   * within half a second, then climbs back step by step and remembers a step that was too much.
+   */
+  private tunePhone(raw: number): void {
+    this.mean += (raw - this.mean) * 0.06;
+    if ((this.rest -= raw) > 0) return;
+    const beat = this.half ? 1 / 30 : 1 / 60;
+    if (this.mean > beat * 1.2) {
+      this.easy = 0;
+      if ((this.slow += raw) < 0.4) return;
+      if (this.trying) this.roof = this.scale - 0.02;
+      // If fewer pixels didn't help last time, the processor is the slow part: draw fewer things and keep the picture sharp.
+      const vain = this.mean > this.cost * 0.93;
+      this.cost = this.mean;
+      if (vain && this.lean < 2) this.world.lush = [1, 0.7, 0.45][(this.lean += 1)];
+      else if (this.scale > (vain ? 0.6 : detail.least + 0.01)) this.scale = Math.max(detail.least, this.scale - (this.mean > beat * 1.7 ? 0.18 : 0.09));
+      else if (this.lean < 2) this.world.lush = [1, 0.7, 0.45][(this.lean += 1)];
+      else if (!this.half) {
+        // Even the lightest picture runs at 30: that is the phone's own limit, in power saving for example. So it may look better again.
+        this.half = true;
+        this.scale = Math.max(this.scale, 0.65);
+        this.cost = 9;
+      }
+    } else {
+      this.slow = 0;
+      if (this.trying && this.easy > 2.5) this.trying = false;
+      if ((this.easy += raw) < (this.phase === "menu" ? 3 : 7) || this.mean > beat * 1.06 || this.scale >= 1 || this.scale + 0.09 > this.roof) return;
+      this.scale = Math.min(1, this.scale + 0.09);
+      this.trying = true;
+    }
+    this.slow = this.easy = 0;
+    // New sizes take a moment to settle, and that moment says nothing about the speed.
+    this.rest = 0.35;
+    this.mean = beat;
     this.resize();
   }
 
@@ -3222,6 +3734,8 @@ export class Flight3D {
     g.textBaseline = "middle";
     const km = (d: number): string => `${(d / 300).toFixed(1)} KM`;
     const small = this.W < 640;
+    // Beside the touch controls the readings move in, clear of both thumbs.
+    const pad = this.pad;
 
     const edge = (at: V3, color: string, label: string): void => {
       // Arrow on an ellipse, pointing the shortest way to turn.
@@ -3256,7 +3770,7 @@ export class Flight3D {
       g.font = mono(small ? 10 : 12, 700);
       const f = c.m.target;
       if (c.t < 0) text(f ? `${f.name} · ${km(f.pos.distanceTo(c.m.p))}` : "NO TARGET", this.W / 2, y + 26, "#ffffff");
-      text(small ? "TAP FIRE TO GO BACK" : "F OR CLICK = BACK TO JET", this.W / 2, y + 44, "rgba(255,255,255,0.7)");
+      text(pad ? "TAP BACK TO RETURN" : small ? "TAP FIRE TO GO BACK" : `F OR CLICK = BACK TO ${this.afloat ? "BOAT" : "JET"}`, this.W / 2, y + 44, "rgba(255,255,255,0.7)");
     }
     for (const f of this.foes) {
       if (c && (c.t >= 0 || f !== c.m.target)) continue;
@@ -3269,7 +3783,7 @@ export class Flight3D {
       }
       const px = (f.r / d) * (this.H / (2 * Math.tan((this.camera.fov * Math.PI) / 360)));
       const top = p.y - Math.max(16, px * (f.boss && f.lev ? 1.35 : 1.1)) - 12;
-      const y = Math.max(small ? 190 : 150, top);
+      const y = Math.max(pad && this.W > this.H ? 84 : small ? 190 : 150, top);
       const w = f.boss ? 150 : 74;
       const hp = clamp(f.hp / f.maxHp, 0, 1);
       g.font = mono(f.boss ? 13 : 11, 700);
@@ -3349,7 +3863,9 @@ export class Flight3D {
       this.aim(this.a);
       this.project(this.b.copy(this.pos).addScaledVector(this.a, this.aimDist), p);
       const hot = this.lock !== null && this.lockT >= LOCK_TIME;
-      const pit = this.camMode === 3;
+      const pit = this.camMode === 3 && !this.afloat;
+      // A boat has no height to read, but the leap it is in.
+      const alt = this.afloat ? `AIR ${this.ship.lift.toFixed(1)} M` : `ALT ${Math.round(this.pos.y * 3)} M`;
       if (pit) this.gunsight(g, p, hot, mono);
       else {
         g.strokeStyle = hot ? "#ff6a5a" : "rgba(200,248,255,0.95)";
@@ -3405,14 +3921,24 @@ export class Flight3D {
         g.lineWidth = 2;
         g.stroke();
       }
-      if (!pit) {
+      if (!pit && pad && this.W > this.H) {
+        // Both readings on the left: the right thumb's buttons need the other side, and the nitro button is its own gauge.
+        g.font = mono(12, 700);
+        g.textAlign = "right";
+        const x = this.W / 2 - 122;
+        // Very small phones have the auto buttons at that height.
+        const y = this.H * 0.5 - (this.W < 640 ? 32 : 0);
+        text(`${Math.round(this.kmh)} KM/H`, x, y - 9, "#c8f8ff");
+        text(alt, x, y + 9, "#c8f8ff");
+        g.textAlign = "center";
+      } else if (!pit) {
         g.font = mono(small ? 10 : 12, 700);
         // On tall phones the missile column stands below these readings.
         const y = this.W < this.H ? Math.min(this.H * 0.5, this.H - 470) : this.H * 0.5;
         const off = Math.min(this.W * 0.36, 330);
         g.textAlign = "right";
         const left = this.W / 2 - off + 40;
-        text(`${Math.round(this.speed * 4.6)} KM/H`, left, y, "#c8f8ff");
+        text(`${Math.round(this.kmh)} KM/H`, left, y, "#c8f8ff");
         // Nitro tank.
         const wide = small ? 58 : 84;
         g.fillStyle = "rgba(2,6,14,0.7)";
@@ -3423,12 +3949,12 @@ export class Flight3D {
         text(small ? "NITRO" : "NITRO · SHIFT", left, y + 31, this.burning ? "#ffc08a" : "#a8dcff");
         g.font = mono(small ? 10 : 12, 700);
         g.textAlign = "left";
-        text(`ALT ${Math.round(this.pos.y * 3)} M`, this.W / 2 + off - 40, y, "#c8f8ff");
+        text(alt, this.W / 2 + off - 40, y, "#c8f8ff");
         g.textAlign = "center";
       }
       if (this.pullUp > 0.5 && Math.sin(this.time * 14) > -0.2) {
         g.font = mono(20, 800);
-        text("PULL UP", this.W / 2, this.H * 0.66, "#ff5a4a");
+        text(this.afloat ? "LAND AHEAD" : "PULL UP", this.W / 2, this.H * 0.66, "#ff5a4a");
       }
       if (this.pointer) {
         const o = this.input.getBoundingClientRect();
@@ -3502,7 +4028,9 @@ export class Flight3D {
     const bright = this.world.look.horizon[1] * this.exposure > 0.28;
     const halo = bright ? "rgba(0,22,8,0.95)" : "rgba(40,255,110,0.55)";
     g.shadowColor = halo;
-    g.shadowBlur = bright ? 3 : 5;
+    // Blurred shadows are slow to draw on phones; a hard one does.
+    g.shadowBlur = detail.phone ? 0 : bright ? 3 : 5;
+    if (detail.phone) g.shadowOffsetX = g.shadowOffsetY = 1;
     const INK = bright ? "#b4ffc4" : "#8dffa6";
     g.fillStyle = g.strokeStyle = INK;
     // Pitch ladder: true to the world outside, so the zero line lies on the horizon.
@@ -3671,7 +4199,8 @@ export class Flight3D {
       blips: this.blips(), act: actForSector(this.level), comms: this.comms, rank: this.rank, missileTier: this.missileTier, laserLv: this.laserLv,
       rack: { pick: this.rackPick, ready: RACK.map((x, i) => Math.round(50 * (1 - this.rackT[i] / x.reload)) / 50), view: this.chaseOn, watching: this.chase !== null },
       weather: LOOKS[this.weather].name,
-      pit: this.camMode !== 3 ? undefined : {
+      pad: this.pad ? { autoFly: this.autoFly, autoShot: this.autoShot, nitro: Math.round(this.nitro * 25) / 25, burning: this.burning, locked: this.lock !== null && this.lockT >= LOCK_TIME } : undefined,
+      pit: this.camMode !== 3 || this.afloat ? undefined : {
         kmh: Math.round((this.speed * 4.6) / 5) * 5, alt: Math.round((this.pos.y * 3) / 10) * 10, g: Math.round(this.gLoad * 2) / 2, nitro: Math.round(this.nitro * 50) / 50, burning: this.burning,
         lock: this.lock ? this.lock.name : "", locked: this.lock !== null && this.lockT >= LOCK_TIME, autoFly: this.autoFly, autoShot: this.autoShot, night: this.nightOn,
       },

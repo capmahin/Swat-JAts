@@ -1,6 +1,7 @@
 /** The missile menu's 3D side: real missiles on dark glass behind the cards 1 to 5, instanced and lit by the sky. */
 import * as THREE from "three";
 import { RACK } from "../game/rack";
+import { detail } from "./detail";
 import { Beads, rocketPaint } from "./rockets";
 
 /** Room around the cards for flames and glow, in pixels. */
@@ -118,7 +119,7 @@ export class MissileDeck {
     if (rest && this.slots.length) return;
     if (this.age <= 0 || !this.slots.length) {
       this.age = 0.4;
-      this.measure(canvas.getBoundingClientRect(), renderer.getPixelRatio() * 1.6);
+      this.measure(canvas.getBoundingClientRect(), renderer.getPixelRatio() * detail.deckRatio);
     }
     if (this.slots.length) this.draw(renderer, env, pick, ready, calm ? 0 : time);
   }

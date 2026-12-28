@@ -21,9 +21,11 @@ import {
   WeaponButtons,
 } from "./components/ui";
 import { CockpitPanels } from "./components/cockpit";
+import { goWide, TouchPad, TurnPhone, usePortrait, useTouch } from "./components/touch";
 import { CRAZY, TITLE } from "./game/edition";
 import type { Phase } from "./game/types";
 import { useGame } from "./game/useGame";
+import { BOAT } from "./game/vector";
 
 function headerStatus(phase: Phase): { label: string; dot: string } {
   switch (phase) {
@@ -71,6 +73,12 @@ export default function App() {
   const inRun = phase === "playing" || phase === "paused";
   const paused = phase === "paused";
   const status = headerStatus(phase);
+  const touch = useTouch();
+  const portrait = usePortrait();
+  const pad = touch && phase === "playing" && Boolean(hud.rack);
+  /** Phones held upright are asked to turn once; whoever wants to play upright may. */
+  const [uprightOk, setUprightOk] = useState(false);
+  const [asking, setAsking] = useState(false);
 
   useEffect(() => {
     const sync = () => setIsFull(Boolean(document.fullscreenElement));
@@ -78,6 +86,24 @@ export default function App() {
     sync();
     return () => document.removeEventListener("fullscreenchange", sync);
   }, []);
+
+  const { pad: setPad, pause, resume } = actions;
+  useEffect(() => setPad(touch), [touch, setPad]);
+  const mustTurn = touch && portrait && !uprightOk && phase === "playing";
+  useEffect(() => {
+    if (!mustTurn) return;
+    // Phones that can turn by themselves get a moment to do so.
+    const id = window.setTimeout(() => {
+      pause();
+      setAsking(true);
+    }, 700);
+    return () => window.clearTimeout(id);
+  }, [mustTurn, pause]);
+  useEffect(() => {
+    if (!asking || portrait) return;
+    setAsking(false);
+    resume();
+  }, [asking, portrait, resume]);
 
   const toggleFullscreen = () => {
     try {
@@ -112,27 +138,21 @@ export default function App() {
   const startRun = () => {
     setStoryOpen(false);
     actions.start();
-    // CrazyGames has its own fullscreen button and allows no other.
-    if (CRAZY) return;
-    // On touch devices, jump straight into true fullscreen for maximum display.
-    try {
-      const coarse = window.matchMedia?.("(pointer: coarse)").matches;
-      if (coarse && !document.fullscreenElement) {
-        void document.documentElement.requestFullscreen?.().catch(() => undefined);
-      }
-    } catch {
-      /* fullscreen is best-effort */
-    }
+    if (touch) goWide();
+  };
+  const resumeRun = () => {
+    actions.resume();
+    if (touch) goWide();
   };
 
   return (
-    <div className="arena-root relative h-[100dvh] w-full overflow-hidden bg-void font-display text-ink antialiased">
+    <div className={`arena-root ${touch ? "is-touch" : ""} ${pad ? "is-pad" : ""} relative h-[100dvh] w-full overflow-hidden bg-void font-display text-ink antialiased`}>
       <section className="arena absolute inset-0" aria-label={`${TITLE} game`}>
         <canvas
           ref={canvasRef}
           className="absolute inset-0 h-full w-full touch-none select-none"
           role="application"
-          aria-label="3D flight playfield. Move the mouse to fly and aim, hold the left button to fire and charge, release to launch a power missile, right-click an enemy to lock it, and use the wheel for speed. Keys 1 to 5 choose a missile, F or the middle button fires it. Or use WASD or the arrow keys to bank and climb, Shift for nitro, X to brake, C for the cockpit view, J for the next weather, T for the auto pilot, Y for auto shot, H for night vision in the cockpit, hold Space to fire and charge, release to launch it, M N B V for specials, and press P or Escape to pause. On a touch screen, drag to steer while cannons fire automatically; hold to charge and release for the power missile."
+          aria-label="3D flight playfield. Move the mouse to fly and aim, hold the left button to fire and charge, release to launch a power missile, right-click an enemy to lock it, and use the wheel for speed. Keys 1 to 5 choose a missile, F or the middle button fires it. Or use WASD or the arrow keys to bank and climb, Shift for nitro, X to brake, C for the cockpit view, J for the next weather, T for the auto pilot, Y for auto shot, H for night vision in the cockpit, hold Space to fire and charge, release to launch it, M N B V for specials, and press P or Escape to pause. On a touch screen, the left thumb steers with the stick and the right thumb holds Fire; let go of a full Fire button for the power missile."
         />
 
         <div className="screen-fx" aria-hidden="true" />
@@ -140,7 +160,7 @@ export default function App() {
         {/* Floating top bar: branding, flight status and controls. */}
         <header className={`pointer-events-none absolute inset-x-0 top-0 z-40 ${phase === "menu" ? "" : "is-flying"}`}>
           <div className="topbar mx-auto flex h-11 w-full max-w-[1760px] items-center justify-between gap-3 px-3 sm:h-12 sm:px-5 lg:px-7">
-            <div className={`flex min-w-0 items-center gap-2.5 ${phase === "menu" ? "invisible" : ""}`}>
+            <div className={`pad-off flex min-w-0 items-center gap-2.5 ${phase === "menu" ? "invisible" : ""}`}>
               <LogoMark className="h-6 w-6 shrink-0 text-cyber-lime sm:h-7 sm:w-7" />
               <span className="font-display text-[13px] leading-none font-bold tracking-[0.18em] text-ink uppercase sm:text-[15px]">
                 {TITLE}
@@ -151,7 +171,7 @@ export default function App() {
             </div>
 
             <div
-              className="pointer-events-none absolute top-1/2 left-1/2 hidden -translate-x-1/2 -translate-y-1/2 items-center gap-2 font-mono text-[9.5px] tracking-[0.22em] text-white/45 uppercase md:in-[.is-flying]:flex"
+              className="pad-off pointer-events-none absolute top-1/2 left-1/2 hidden -translate-x-1/2 -translate-y-1/2 items-center gap-2 font-mono text-[9.5px] tracking-[0.22em] text-white/45 uppercase md:in-[.is-flying]:flex"
               aria-live="polite"
             >
               <span className={`inline-block h-1 w-1 ${status.dot}`} aria-hidden="true" />
@@ -164,8 +184,8 @@ export default function App() {
               <button
                 type="button"
                 className="icon-btn"
-                aria-label={`Camera view: ${["Cinematic", "Wide", "Chase", "Cockpit"][camMode] ?? "Cinematic"} (tap to change)`}
-                title={`Camera: ${["Cinematic", "Wide", "Chase", "Cockpit"][camMode] ?? "Cinematic"}`}
+                aria-label={`Camera view: ${["Cinematic", "Wide", "Chase", ship.jet === BOAT ? "Helm" : "Cockpit"][camMode] ?? "Cinematic"} (tap to change)`}
+                title={`Camera: ${["Cinematic", "Wide", "Chase", ship.jet === BOAT ? "Helm" : "Cockpit"][camMode] ?? "Cinematic"}`}
                 onClick={cycleCam}
               >
                 <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className="h-[18px] w-[18px]">
@@ -188,7 +208,7 @@ export default function App() {
               ) : null}
               {CRAZY ? null : <button
                 type="button"
-                className={`icon-btn ${isFull ? "is-on" : ""}`}
+                className={`pad-off icon-btn ${isFull ? "is-on" : ""}`}
                 aria-label={isFull ? "Exit fullscreen" : "Enter fullscreen"}
                 aria-pressed={isFull}
                 title={isFull ? "Exit fullscreen" : "Fullscreen"}
@@ -201,7 +221,7 @@ export default function App() {
               </button>}
               <button
                 type="button"
-                className="icon-btn"
+                className="pad-off icon-btn"
                 aria-label="Mission log"
                 title="Mission log"
                 onClick={(event) => {
@@ -221,7 +241,7 @@ export default function App() {
                   onClick={(event) => {
                     event.currentTarget.blur();
                     if (phase === "playing") actions.pause();
-                    else actions.resume();
+                    else resumeRun();
                   }}
                 >
                   {paused ? <ResumeIcon /> : <PauseIcon />}
@@ -245,14 +265,15 @@ export default function App() {
 
         {inRun && !hud.pit ? <Hud hud={hud} /> : null}
         {phase === "playing" && hud.hull <= 1 ? <div className="danger-vignette" aria-hidden="true" /> : null}
-        {phase === "playing" && !hud.hasFired && !hud.pit ? <InputHint /> : null}
-        {phase === "playing" && hud.pit ? <CockpitPanels hud={hud} actions={actions} /> : null}
+        {phase === "playing" && !hud.hasFired && !hud.pit ? <InputHint pad={pad} boat={ship.jet === BOAT} /> : null}
+        {phase === "playing" && hud.pit ? <CockpitPanels hud={hud} actions={actions} pad={pad} /> : null}
+        {pad ? <TouchPad hud={hud} actions={actions} boat={ship.jet === BOAT} /> : null}
         {phase === "playing" && !hud.pit ? (
           <>
             <Radar hud={hud} />
-            <WeaponButtons hud={hud} onScatter={actions.scatter} onNova={actions.nova} onBarrage={actions.barrage} onThunder={actions.thunder} />
-            {hud.rack ? <MissileMenu rack={hud.rack} onPick={actions.pickMissile} onFire={actions.fireMissile} /> : null}
-            <ThrottleButtons onThrottle={actions.throttle} />
+            {pad ? null : <WeaponButtons hud={hud} onScatter={actions.scatter} onNova={actions.nova} onBarrage={actions.barrage} onThunder={actions.thunder} />}
+            {hud.rack ? <MissileMenu rack={hud.rack} onPick={actions.pickMissile} onFire={pad ? undefined : actions.fireMissile} /> : null}
+            {pad ? null : <ThrottleButtons onThrottle={actions.throttle} />}
           </>
         ) : null}
         {phase === "playing" && hud.comms && !hud.rack?.watching ? <CommsToast comms={hud.comms} inside={Boolean(hud.pit)} /> : null}
@@ -274,9 +295,17 @@ export default function App() {
             onTurn={actions.turnJet}
           />
         ) : null}
-        {phase === "paused" ? (
+        {asking && phase === "paused" ? (
+          <TurnPhone
+            onUpright={() => {
+              setUprightOk(true);
+              setAsking(false);
+              actions.resume();
+            }}
+          />
+        ) : phase === "paused" ? (
           <PauseOverlay
-            onResume={actions.resume}
+            onResume={resumeRun}
             onRestart={startRun}
             onMenu={actions.toMenu}
             onStory={() => setStoryOpen(true)}

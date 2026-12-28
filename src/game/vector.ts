@@ -691,6 +691,28 @@ export const JET_STYLES: readonly JetStyle[] = [
     barrageExtra: 0,
     barrageDmgMul: 1,
   },
+  {
+    id: "sb1",
+    trait: "Rides the open sea and leaps off the waves · turret gun · toughest hull",
+    ability: "Leaps off waves · turret aims by itself · toughest hull",
+    speedMul: 0.92,
+    hullStart: 5,
+    chargeTime: 0.96,
+    chargeMin: 0.4,
+    laser: "pillar",
+    laserLabel: "Deck launcher",
+    laserDmgMul: 1.12,
+    laserWidthMul: 1.05,
+    cannonDmgMul: 1.2,
+    cannonRateMul: 0.95,
+    missileDmgMul: 1.1,
+    missileIntervalMul: 0.9,
+    missileExtra: 0,
+    scatterExtra: 1,
+    novaRadiusMul: 1.05,
+    barrageExtra: 1,
+    barrageDmgMul: 1.05,
+  },
 ];
 
 export function jetStyle(jet: number): JetStyle {
@@ -720,7 +742,11 @@ export const SHIP_JETS: ReadonlyArray<{ id: string; name: string; role: string; 
     : { id: "nx7", name: "NX-7 Batwing", role: "Bat-wing stealth strike jet", moniker: "Batwing" },
   { id: "su27", name: "SU-27 Flanker", role: "Heavy twin-engine fighter", moniker: "Flanker" },
   { id: "rafale", name: "RAFALE", role: "Canard-delta omnirole fighter", moniker: "Rafale" },
+  { id: "sb1", name: "SB-1 Riptide", role: "Armed speedboat", moniker: "Riptide" },
 ];
+
+/** The one craft in the hangar that is no jet. */
+export const BOAT = SHIP_JETS.findIndex((s) => s.id === "sb1");
 
 export const SHIP_COLORS: readonly ShipColorway[] = [
   {

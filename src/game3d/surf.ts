@@ -3,6 +3,7 @@ import * as THREE from "three";
 import type { Buoyancy } from "./buoyancy";
 import { detail } from "./detail";
 import { PUFF, type Particles } from "./effects";
+import { FIRST_BOAT, type Spray } from "./fleet";
 import type { Wake } from "./wake";
 
 const rand = (a: number, b: number): number => a + Math.random() * (b - a);
@@ -16,6 +17,9 @@ export class Surf {
   private readonly v = new THREE.Vector3();
   private readonly last = new THREE.Vector3(1e9, 0, 0);
 
+  /** How the player's craft breaks the water. */
+  public spray: Spray = FIRST_BOAT.spray;
+
   constructor(private readonly fx: Particles, private readonly wake: Wake, private readonly sea: (x: number, z: number) => number) {}
 
   /** Water thrown up around a boat under way. `at` holds its position and attitude. */
@@ -24,35 +28,38 @@ export class Surf {
     const [fx, fz] = [-Math.sin(b.yaw), -Math.cos(b.yaw)];
     const q = at.quaternion;
     const k = Math.min(1.5, speed / 62);
+    const { cut, tail, size, much } = this.spray;
+    const [from, to, bow, beam] = cut;
+    const split = from + 3.5 * (beam / 2.4);
     if (b.wet > 0 && speed > 5) {
-      this.due += dt * (60 + 260 * k) * k * MORE;
+      this.due += dt * (60 + 260 * k) * k * MORE * much;
       for (; this.due >= 1; this.due -= 1) {
         // The bow cuts the water where the chine meets the surface, further aft the higher it rides.
         const s = Math.random() < 0.5 ? -1 : 1;
-        const z = rand(-7.5, 1.5) + b.pitch * 14;
-        const wide = z < -4 ? 1.7 : 2.4;
-        this.p.set(s * wide, -0.4, z).applyQuaternion(q).add(b.pos);
+        const z = rand(from, to) + b.pitch * -from * 1.867;
+        const wide = z < split ? bow : beam;
+        this.p.set(s * wide, -0.4 * Math.min(1, beam / 2.4), z).applyQuaternion(q).add(b.pos);
         const top = this.sea(this.p.x, this.p.z);
         if (this.p.y > top + 0.9) continue;
-        const out = s * rand(7, 17) * k;
-        const up = rand(3.5, 9.5) * k * (Math.random() < 0.18 ? 1.6 : 1);
+        const out = s * rand(7, 17) * k * (0.35 + 0.65 * size);
+        const up = rand(3.5, 9.5) * k * (0.35 + 0.65 * size) * (Math.random() < 0.18 ? 1.6 : 1);
         const keep = rand(0.55, 0.85);
-        this.fx.add(PUFF.spray, this.p.x, top + 0.15, this.p.z, b.vel.x * keep - fz * out, up, b.vel.z * keep + fx * out, rand(0.6, 1.2), rand(0.6, 1.7) * (0.7 + 0.5 * k), WHITE);
+        this.fx.add(PUFF.spray, this.p.x, top + 0.15, this.p.z, b.vel.x * keep - fz * out, up, b.vel.z * keep + fx * out, rand(0.6, 1.2), rand(0.6, 1.7) * (0.7 + 0.5 * k) * size, WHITE);
       }
       // The water jets throw a rooster tail.
-      const n = dt * (30 + 90 * k + burn * 150) * k * MORE;
+      const n = dt * (30 + 90 * k + burn * 150) * k * MORE * much;
       for (let i = Math.floor(n + Math.random()); i > 0; i -= 1) {
-        this.p.set(rand(-1.4, 1.4), 0, 11.4).applyQuaternion(q).add(b.pos);
+        this.p.set(rand(-tail[1], tail[1]), 0, tail[0]).applyQuaternion(q).add(b.pos);
         const top = this.sea(this.p.x, this.p.z);
         if (this.p.y > top + 1.6) continue;
         const keep = rand(0.35, 0.62) - burn * 0.12;
-        this.fx.add(PUFF.spray, this.p.x, top, this.p.z, b.vel.x * keep + rand(-3, 3), rand(6, 13) * (0.55 + 0.5 * k) + burn * 5, b.vel.z * keep + rand(-3, 3), rand(0.8, 1.5), rand(0.8, 2) + burn, WHITE);
+        this.fx.add(PUFF.spray, this.p.x, top, this.p.z, b.vel.x * keep + rand(-3, 3), (rand(6, 13) * (0.55 + 0.5 * k) + burn * 5) * tail[2], b.vel.z * keep + rand(-3, 3), rand(0.8, 1.5), (rand(0.8, 2) + burn) * size, WHITE);
       }
     }
     // Drops stream off the hull while it flies.
     if (b.air > 0.05 && b.air < 1.1 && Math.random() < dt * 70 * MORE) {
-      this.p.set(rand(-2.2, 2.2), -0.7, rand(-5, 10)).applyQuaternion(q).add(b.pos);
-      this.fx.add(PUFF.spray, this.p.x, this.p.y, this.p.z, b.vel.x * 0.8 + rand(-1, 1), b.vel.y * 0.5 - 1, b.vel.z * 0.8 + rand(-1, 1), rand(0.5, 0.9), rand(0.5, 1.2), WHITE);
+      this.p.set(rand(-beam, beam) * 0.92, -0.7 * Math.min(1, beam / 2.4), rand(from * 0.67, tail[0] * 0.88)).applyQuaternion(q).add(b.pos);
+      this.fx.add(PUFF.spray, this.p.x, this.p.y, this.p.z, b.vel.x * 0.8 + rand(-1, 1), b.vel.y * 0.5 - 1, b.vel.z * 0.8 + rand(-1, 1), rand(0.5, 0.9), rand(0.5, 1.2) * size, WHITE);
     }
     if (b.slam > 3) this.land(b, time, q);
     this.trail(time, b, speed, fx, fz, k);
@@ -67,24 +74,43 @@ export class Surf {
     if (this.run < gap) return;
     this.run = 0;
     if (b.wet <= 0 || speed < 2) return;
-    this.wake.stamp(b.pos.x - fx * 9.5, b.pos.z - fz * 9.5, time, 5.5 + 3 * k, 1.9, 0.5 + 0.45 * Math.min(1, k), { vx: fx * speed * 0.1, vz: fz * speed * 0.1, grow: 1.3, long: 1.5, turn: b.yaw });
+    const { foam, tail } = this.spray;
+    const aft = tail[0] - 1.9;
+    this.wake.stamp(b.pos.x - fx * aft, b.pos.z - fz * aft, time, 5.5 + 3 * k, 1.9 * foam, 0.5 + 0.45 * Math.min(1, k), { vx: fx * speed * 0.1, vz: fz * speed * 0.1, grow: 1.3 * foam, long: 1.5 / Math.min(1, foam), turn: b.yaw });
     if (speed < 12 || b.pitch > 0.4) return;
     for (const s of [-1, 1]) {
       const [ox, oz] = [-fz * s, fx * s];
-      this.wake.stamp(b.pos.x + fx * 3 + ox * 3, b.pos.z + fz * 3 + oz * 3, time, 4.4, 1.05, 0.34 * Math.min(1, k), { vx: ox * 8.5 * Math.min(1.2, k), vz: oz * 8.5 * Math.min(1.2, k), grow: 0.75, ridge: 0.85, long: 2.6, turn: b.yaw });
+      const w = 3 * foam;
+      this.wake.stamp(b.pos.x + fx * w + ox * w, b.pos.z + fz * w + oz * w, time, 4.4, 1.05 * (0.4 + 0.6 * Math.min(1, foam)), 0.34 * Math.min(1, k), { vx: ox * 8.5 * Math.min(1.2, k), vz: oz * 8.5 * Math.min(1.2, k), grow: 0.75, ridge: 0.85, long: 2.6, turn: b.yaw });
     }
+  }
+
+  /** The water a jet ski leaves behind when it jumps: a ring of foam and a short column under the stern. */
+  public kick(b: Buoyancy, time: number): void {
+    const { tail, size } = this.spray;
+    const n = Math.round(34 * MORE);
+    for (let i = 0; i < n; i += 1) {
+      const w = Math.random() * 6.283;
+      const out = rand(2, 9);
+      const [x, z] = [b.pos.x + Math.sin(b.yaw) * tail[0] * 0.5, b.pos.z + Math.cos(b.yaw) * tail[0] * 0.5];
+      this.fx.add(PUFF.spray, x, this.sea(x, z), z, b.vel.x * rand(0.3, 0.6) + Math.cos(w) * out, rand(3, 9), b.vel.z * rand(0.3, 0.6) + Math.sin(w) * out, rand(0.6, 1.2), rand(0.7, 1.6) * size, WHITE);
+    }
+    this.wake.ring(b.pos.x, b.pos.z, time, tail[0] * 1.4);
   }
 
   private land(b: Buoyancy, time: number, q: THREE.Quaternion): void {
     const hard = Math.min(1, b.slam / 14);
-    const n = Math.round((24 + 90 * hard) * MORE);
+    const { cut, tail, size, much, foam } = this.spray;
+    const n = Math.round((24 + 90 * hard) * MORE * much);
+    // Behind a small craft the camera is close: finer drops that stay lower.
+    const fine = 0.35 + 0.65 * size;
     for (let i = 0; i < n; i += 1) {
       const s = i % 2 ? 1 : -1;
-      this.p.set(s * 2.3, 0, rand(-8, 10)).applyQuaternion(q).add(b.pos);
+      this.p.set(s * cut[3] * 0.96, 0, rand(cut[0] * 1.07, tail[0] * 0.88)).applyQuaternion(q).add(b.pos);
       const out = s * rand(6, 12 + 16 * hard);
-      this.fx.add(PUFF.spray, this.p.x, this.sea(this.p.x, this.p.z), this.p.z, b.vel.x * rand(0.55, 0.95) + Math.cos(b.yaw) * out, rand(4, 8 + 13 * hard), b.vel.z * rand(0.55, 0.95) - Math.sin(b.yaw) * out, rand(0.8, 1.6), rand(1.3, 3.2 + 1.8 * hard), WHITE);
+      this.fx.add(PUFF.spray, this.p.x, this.sea(this.p.x, this.p.z), this.p.z, b.vel.x * rand(0.55, 0.95) + Math.cos(b.yaw) * out, rand(4, 8 + 13 * hard) * fine, b.vel.z * rand(0.55, 0.95) - Math.sin(b.yaw) * out, rand(0.8, 1.6), rand(1.3, 3.2 + 1.8 * hard) * size * (size < 0.9 ? fine * 0.8 : 1), WHITE);
     }
-    this.wake.stamp(b.pos.x, b.pos.z, time, 6, 4 + 3 * hard, 0.9, { grow: 2.4, long: 2, turn: b.yaw });
+    this.wake.stamp(b.pos.x, b.pos.z, time, 6, (4 + 3 * hard) * foam, 0.9, { grow: 2.4 * foam, long: 2, turn: b.yaw });
   }
 
   /** A fountain and a ring of foam, where a body of about this many metres goes in or comes out. */

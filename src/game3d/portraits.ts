@@ -2,7 +2,8 @@
 import * as THREE from "three";
 import type { Craft } from "./models";
 
-export function portrait(renderer: THREE.WebGLRenderer, craft: Craft, env: THREE.Texture | null, w: number, h: number, dir: THREE.Vector3, up: THREE.Vector3, span: number): string {
+/** The lamps a craft is photographed under. */
+function studio(craft: Craft, env: THREE.Texture | null): THREE.Scene {
   const scene = new THREE.Scene();
   scene.environment = env;
   scene.environmentIntensity = 1.5;
@@ -11,6 +12,22 @@ export function portrait(renderer: THREE.WebGLRenderer, craft: Craft, env: THREE
   const rim = new THREE.DirectionalLight("#7fc4ff", 1.6);
   rim.position.set(8, 3, 7);
   scene.add(key, rim, craft.root);
+  return scene;
+}
+
+/** Has the driver build the shaders of a picture next to the running game, so that taking it does not stop the game. */
+export async function warmPortrait(renderer: THREE.WebGLRenderer, craft: Craft, env: THREE.Texture | null): Promise<void> {
+  for (const f of craft.flames) f.removeFromParent();
+  const target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
+  renderer.setRenderTarget(target);
+  const done = renderer.compileAsync(studio(craft, env), new THREE.OrthographicCamera());
+  renderer.setRenderTarget(null);
+  await Promise.race([done, new Promise((r) => window.setTimeout(r, 6000))]);
+  target.dispose();
+}
+
+export function portrait(renderer: THREE.WebGLRenderer, craft: Craft, env: THREE.Texture | null, w: number, h: number, dir: THREE.Vector3, up: THREE.Vector3, span: number): string {
+  const scene = studio(craft, env);
   for (const f of craft.flames) f.visible = false;
   const cam = new THREE.OrthographicCamera(-span / 2, span / 2, (span * h) / w / 2, (-span * h) / w / 2, 1, 100);
   cam.position.copy(dir).multiplyScalar(40);

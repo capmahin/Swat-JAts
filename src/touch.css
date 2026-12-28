@@ -163,6 +163,11 @@
 .pad-brake { --c: #ffb0a0; --v: 1; right: 0.8em; bottom: 11.3em; }
 .pad-brake svg { width: 1.35em; height: 1.35em; }
 
+/* Jet skis only: between the missiles and the right thumb. */
+.pad-jump { --c: #7dffb0; --v: 1; right: 11.3em; bottom: 2.6em; }
+.pad-jump svg { margin-top: -0.25em; }
+.pad-jump span { position: absolute; bottom: -0.2em; }
+
 .pad-missile { right: 6.9em; bottom: 0; width: 4.5em; height: 4.5em; }
 .pad-missile svg { width: 3em; height: 1em; margin-bottom: 0.35em; transform: rotate(-24deg); }
 .pad-missile.is-ready { background: radial-gradient(closest-side, color-mix(in srgb, var(--c) 34%, rgba(12, 14, 24, 0.75)) calc(100% - 0.2em), transparent calc(100% - 0.19em)), var(--c); }

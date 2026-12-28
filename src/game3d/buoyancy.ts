@@ -4,15 +4,12 @@
  * hull leaves the water, hangs, and falls back in.
  */
 import * as THREE from "three";
+import { FIRST_BOAT, type HullFeel } from "./fleet";
 
 /** Heavier than on Earth, so that leaps stay snappy next to jets. */
 const G = 19;
 /** Depth in metres at which the hull carries its weight while it lies still. */
 const DRAFT = 0.55;
-/** Where the hull feels the water: x, y, z in metres, bow at -z. */
-const FEET: ReadonlyArray<readonly [number, number, number]> = [
-  [-0.7, 0.15, -8.6], [0.7, 0.15, -8.6], [-1.7, -0.45, -4.2], [1.7, -0.45, -4.2], [-2.1, -0.6, 1.4], [2.1, -0.6, 1.4], [-2.1, -0.6, 7.6], [2.1, -0.6, 7.6],
-];
 const STEP = 1 / 120;
 
 export interface Helm {
@@ -42,6 +39,8 @@ export class Buoyancy {
   /** True while the keel scrapes over ground. */
   public aground = false;
   private rest = 0;
+  /** The craft that floats here. */
+  public hull: HullFeel = FIRST_BOAT.hull;
 
   constructor(private readonly sea: (x: number, z: number) => number, private readonly bed: (x: number, z: number) => number) {}
 
@@ -52,6 +51,14 @@ export class Buoyancy {
     this.pitch = this.roll = this.yawV = this.pitchV = this.rollV = this.air = this.slam = this.rest = this.lift = 0;
     this.wet = 1;
     this.aground = false;
+  }
+
+  /** Throws the craft off the water, `up` metres per second. False while it flies: there is nothing to push off from. */
+  public hop(up: number): boolean {
+    if (this.wet <= 0) return false;
+    this.vel.y = Math.max(0, this.vel.y) * 0.4 + up;
+    this.pitchV += 0.75;
+    return true;
   }
 
   /** Speed along the keel. */
@@ -65,6 +72,7 @@ export class Buoyancy {
   }
 
   private step(helm: Helm, sea: (x: number, z: number) => number): void {
+    const { feet: FEET, heavy, lean: tip, turn, climb, reach, depth, carve } = this.hull;
     const [sy, cy, sp, cp] = [Math.sin(this.yaw), Math.cos(this.yaw), Math.sin(this.pitch), Math.cos(this.pitch)];
     const sr = Math.sin(this.roll);
     let up = -G;
@@ -85,7 +93,7 @@ export class Buoyancy {
       // How fast this part of the hull moves up or down, compared with the water passing below it.
       const ahead = 0.6;
       const rise = (sea(wx - sy * ahead, wz - cy * ahead) - sea(wx, wz)) / ahead;
-      const sink = this.vel.y - z * this.pitchV + x * this.rollV - rise * this.speed * 0.42;
+      const sink = this.vel.y - z * this.pitchV + x * this.rollV - rise * this.speed * climb;
       const force = share * Math.min(deep, 2.2) * (1 + fast * 0.5) - sink * 0.4;
       up += force;
       turnP -= force * z;
@@ -102,15 +110,27 @@ export class Buoyancy {
     this.vel.x += (fx * push - fz * slip) * STEP;
     this.vel.z += (fz * push + fx * slip) * STEP;
     this.vel.y += up * STEP;
+    if (carve > 0) {
+      // A short hull cuts round a turn and keeps its speed.
+      const w = this.yawV * STEP * carve * bite;
+      const [vx, vz] = [this.vel.x, this.vel.z];
+      this.vel.x = vx * Math.cos(w) + vz * Math.sin(w);
+      this.vel.z = vz * Math.cos(w) - vx * Math.sin(w);
+    }
 
     // On the plane the bow rides high, and the boat leans into its turns.
     const trim = 0.035 + 0.05 * fast + push * 0.0012;
-    const lean = -helm.steer * (0.12 + 0.34 * fast);
-    turnP = turnP / 30 + (trim - this.pitch) * 2.2 * bite - this.pitchV * (0.55 + 1.5 * bite);
-    turnR = turnR / 7 + (lean - this.roll) * (3 + 9 * bite) - this.rollV * (1.6 + 4 * bite);
+    const lean = -helm.steer * (tip[0] + tip[1] * fast);
+    turnP = turnP / heavy[0] + (trim - this.pitch) * 2.2 * bite - this.pitchV * (0.55 + 1.5 * bite);
+    if (carve > 0 && bite < 1) {
+      // The rider keeps the bow along the arc: up on the way up, and a little up again for the landing.
+      const arc = Math.max(-0.12, Math.min(0.42, Math.atan2(this.vel.y, Math.max(20, along)) * 0.9 + 0.06));
+      turnP += ((arc - this.pitch) * 16 - this.pitchV * 5) * (1 - bite);
+    }
+    turnR = turnR / heavy[1] + (lean - this.roll) * (3 + 9 * bite) - this.rollV * (1.6 + 4 * bite);
     this.pitchV += turnP * STEP;
     this.rollV += turnR * STEP;
-    const grip = helm.steer * (0.35 + 0.85 * Math.min(1, Math.abs(along) / 26)) * (1.05 - fast * 0.25);
+    const grip = helm.steer * (turn[0] + turn[1] * Math.min(1, Math.abs(along) / 26)) * (1.05 - fast * 0.25);
     this.yawV += (-grip - this.yawV) * (bite > 0 ? 4.6 : 0.6) * STEP;
     this.pitch = Math.max(-0.7, Math.min(0.75, this.pitch + this.pitchV * STEP));
     this.roll = Math.max(-0.9, Math.min(0.9, this.roll + this.rollV * STEP));
@@ -123,16 +143,16 @@ export class Buoyancy {
 
     // Shallow water: the ground pushes back, down the slope of the beach.
     this.aground = false;
-    for (const z of [-8, 0, 8]) {
+    for (const z of [-reach, 0, reach]) {
       const bx = this.pos.x + z * sy;
       const bz = this.pos.z + z * cy;
       const h = this.bed(bx, bz);
-      if (h < -1.6 || h < this.pos.y - 3) continue;
+      if (h < -depth || h < this.pos.y - 3) continue;
       const nx = this.bed(bx + 3, bz) - this.bed(bx - 3, bz);
       const nz = this.bed(bx, bz + 3) - this.bed(bx, bz - 3);
       const l = Math.hypot(nx, nz) || 1;
       const into = (this.vel.x * nx + this.vel.z * nz) / l;
-      const hard = Math.min(4, h + 1.6);
+      const hard = Math.min(4, h + depth);
       if (into > 0) {
         this.vel.x -= (nx / l) * into * 1.25;
         this.vel.z -= (nz / l) * into * 1.25;

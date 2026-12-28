@@ -7,7 +7,8 @@ import type { MetaState, PlanPerk, UpgradeKey } from "./types";
 import { CRAZY } from "./edition";
 import { menuMusic } from "./music";
 import { portal, store } from "./portal";
-import { SHIP_COLORS, SHIP_JETS } from "./vector";
+import { detail } from "../game3d/detail";
+import { craftKind, SHIP_COLORS, SHIP_JETS } from "./vector";
 
 const SOUND_KEY = "vectorline.sound.v1";
 const SHIP_KEY = CRAZY ? "jetfang.ship.v1" : "swatjats.ship.v1";
@@ -243,6 +244,8 @@ export interface GameActions {
   /** Touch controls: whether they are on screen, and the thumb stick, -1 to 1 each way or null when let go. */
   pad: (on: boolean) => void;
   steer: (x: number | null, y?: number) => void;
+  /** Jet skis jump. */
+  jump: () => void;
 }
 
 export interface GameController {
@@ -411,12 +414,45 @@ export function useGame(): GameController {
 
   // Hangar pictures come from the real 3D models, in the chosen paint.
   useEffect(() => {
-    const id = window.setTimeout(() => {
+    let gone = false;
+    let id = window.setTimeout(() => {
       const game = engineRef.current;
-      if (game instanceof Flight3D) setPictures(SHIP_JETS.map((_, i) => game.picture(i, ship.color)));
+      if (!(game instanceof Flight3D)) return void liftCover();
+      // The shelf that is open first. The rest follows one by one, between two pictures of the running menu.
+      const open = craftKind(shipRef.current.jet);
+      const shelf = SHIP_JETS.map((_, i) => i).sort((a, b) => Number(craftKind(b) === open) - Number(craftKind(a) === open));
+      const first = shelf.filter((i) => craftKind(i) === open).map((i) => [i, game.picture(i, ship.color)] as const);
+      const keep = (list: ReadonlyArray<readonly [number, string]>): void => setPictures((old) => SHIP_JETS.map((_, i) => list.find(([k]) => k === i)?.[1] ?? old[i] ?? ""));
+      keep(first);
       void liftCover();
+      const rest = shelf.slice(first.length);
+      const next = (): void => {
+        if (rest.length === 0) return;
+        // Not during a flight.
+        if (engineRef.current === game && game.resting) {
+          // The shelf the player looks at comes before the others.
+          const now = craftKind(shipRef.current.jet);
+          const at = rest.findIndex((r) => craftKind(r) === now);
+          // On a phone the others wait until their shelf is opened, so the menu runs without a hitch.
+          if (at >= 0 || !detail.phone) {
+            const [i] = rest.splice(Math.max(0, at), 1);
+            void game.focus(i, ship.color).then(() => {
+              if (gone || engineRef.current !== game) return;
+              if (game.resting) keep([[i, game.picture(i, ship.color)]]);
+              else rest.unshift(i);
+              id = window.setTimeout(next, 160);
+            });
+            return;
+          }
+        }
+        id = window.setTimeout(next, 160);
+      };
+      id = window.setTimeout(next, 900);
     }, 60);
-    return () => window.clearTimeout(id);
+    return () => {
+      gone = true;
+      window.clearTimeout(id);
+    };
   }, [ship.color]);
 
   const actions = useMemo<GameActions>(() => {
@@ -432,6 +468,7 @@ export function useGame(): GameController {
       gun: (on: boolean) => flight((game) => game.holdGun(on)),
       pad: (on: boolean) => flight((game) => game.setPad(on)),
       steer: (x: number | null, y = 0) => flight((game) => game.thumb(x, y)),
+      jump: () => flight((game) => game.jump()),
       turnJet: (dx: number, dy: number) => flight((game) => game.turnShowcase(dx, dy)),
       throttle: (v: number) => flight((game) => game.setThrottle(v)),
       pickMissile: (i: number) => flight((game) => game.pickMissile(i)),

@@ -4,6 +4,7 @@ import { RACK } from "../game/rack";
 import { page } from "../game/sideways";
 import type { HudState } from "../game/types";
 import type { GameActions } from "../game/useGame";
+import type { CraftKind } from "../game/vector";
 import { detail } from "../game3d/detail";
 import { hold, tap } from "./cockpit";
 import "../touch.css";
@@ -79,7 +80,7 @@ const buzz = (ms: number): void => {
 };
 
 /** The stick waits in its corner and jumps under the thumb wherever that lands on the left side. */
-function Stick({ onSteer, boat }: { onSteer: GameActions["steer"]; boat: boolean }): ReactNode {
+function Stick({ onSteer, kind }: { onSteer: GameActions["steer"]; kind: CraftKind }): ReactNode {
   const zone = useRef<HTMLDivElement | null>(null);
   const base = useRef<HTMLDivElement | null>(null);
   const held = useRef<{ id: number; x: number; y: number; reach: number } | null>(null);
@@ -131,12 +132,16 @@ function Stick({ onSteer, boat }: { onSteer: GameActions["steer"]; boat: boolean
     el.style.left = el.style.top = "";
   };
   return (
-    <div ref={zone} className="pad-zone" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} onContextMenu={(event) => event.preventDefault()} role="application" aria-label={boat ? "Steering stick: drag left or right to turn" : "Steering stick: drag to turn, climb and dive"}>
+    <div ref={zone} className="pad-zone" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} onContextMenu={(event) => event.preventDefault()} role="application" aria-label={kind === "jet" ? "Steering stick: drag to turn, climb and dive" : "Steering stick: drag left or right to turn"}>
       <div ref={base} className="pad-stick" aria-hidden="true">
         <i className="pad-horizon" />
         <b className="pad-knob">
-          {/* The jet or the boat from behind; it banks with the stick. */}
-          {boat ? (
+          {/* The craft from behind; it banks with the stick. */}
+          {kind === "ski" ? (
+            <svg viewBox="0 0 48 48">
+              <path d="M24 6a4.500 4.500 0 0 1 4.500 4.500A4.500 4.500 0 0 1 24 15a4.500 4.500 0 0 1-4.500-4.500A4.500 4.500 0 0 1 24 6ZM17.500 16h13l6 8-2.500 2-5-5 1 8h-12l1-8-5 5-2.500-2ZM12 31h24l-3 6-9 4-9-4Z" fill="currentColor" />
+            </svg>
+          ) : kind === "boat" ? (
             <svg viewBox="0 0 48 48">
               <path d="M6 23 42 23 37 32 24 38 11 32ZM15 21 18 14H30L33 21ZM8 11H40V13.500H36L35 21H33L33.5 13.500H14.500L15 21H13L12 13.500H8Z" fill="currentColor" />
             </svg>
@@ -163,6 +168,7 @@ const ART: Record<string, ReactNode> = {
   barrage: <path d="M5 3v9m0 0-2.2-2.600M5 12l2.2-2.600M12 8v12m0 0-2.6-3M12 20l2.6-3M19 3v9m0 0-2.2-2.600M19 12l2.2-2.6" />,
   thunder: <path d="M13.5 2.5 5.5 13.500h5l-1.5 8 9-12h-5.500z" fill="currentColor" stroke="none" />,
   nitro: <path d="M5 12.500l7-7 7 7M5 19l7-7 7 7" />,
+  jump: <path d="M12 14V3m0 0L7 8m5-5 5 5M3 20c2.2-2.4 4.200-2.400 6 0s3.800 2.400 6 0 4-2.400 6 0" />,
   brake: <path d="M5 5l7 7 7-7M5 11.500l7 7 7-7" />,
 };
 
@@ -177,7 +183,7 @@ function Art({ name }: { name: string }): ReactNode {
 const turn = (v: number): CSSProperties => ({ "--v": Math.min(1, Math.max(0, v)).toFixed(2) }) as CSSProperties;
 
 /** Everything two thumbs need: the stick on the left, weapons and speed on the right. */
-export function TouchPad({ hud, actions, boat = false }: { hud: HudState; actions: GameActions; boat?: boolean }): ReactNode {
+export function TouchPad({ hud, actions, kind = "jet" }: { hud: HudState; actions: GameActions; kind?: CraftKind }): ReactNode {
   const [latched, setLatched] = useState(false);
   const since = useRef(0);
   const { rack, pad } = hud;
@@ -203,11 +209,11 @@ export function TouchPad({ hud, actions, boat = false }: { hud: HudState; action
   };
   return (
     <div className={`pad ${hud.pit ? "is-pit" : ""}`}>
-      <Stick onSteer={actions.steer} boat={boat} />
+      <Stick onSteer={actions.steer} kind={kind} />
 
       {hud.pit ? null : (
         <div className="pad-autos" role="group" aria-label="Autopilot">
-          {([[boat ? "Auto drive" : "Auto fly", pad.autoFly, actions.autoPilot], ["Auto shot", pad.autoShot, actions.autoShot]] as const).map(([name, on, run]) => (
+          {([[kind === "jet" ? "Auto fly" : "Auto drive", pad.autoFly, actions.autoPilot], ["Auto shot", pad.autoShot, actions.autoShot]] as const).map(([name, on, run]) => (
             <button key={name} type="button" className={on ? "is-on" : ""} aria-pressed={on} {...tap(run)}>
               {name}
             </button>
@@ -229,6 +235,15 @@ export function TouchPad({ hud, actions, boat = false }: { hud: HudState; action
           <Art name="nitro" />
           <span>Nitro</span>
         </button>
+        {pad.jump === undefined ? null : (
+          <button type="button" className={`pad-btn pad-jump ${pad.jump ? "is-ready" : ""}`} aria-label="Jump" {...tap(() => {
+            buzz(16);
+            actions.jump();
+          })}>
+            <Art name="jump" />
+            <span>Jump</span>
+          </button>
+        )}
         <button type="button" className="pad-btn pad-brake is-ready" aria-label="Hold to brake" {...hold((on) => {
           setLatched(false);
           actions.throttle(on ? -1 : 0);
@@ -240,7 +255,7 @@ export function TouchPad({ hud, actions, boat = false }: { hud: HudState; action
           type="button"
           className={`pad-btn pad-missile ${load >= 1 || rack.watching ? "is-ready" : ""} ${pad.locked ? "is-locked" : ""}`}
           style={{ ...turn(rack.watching ? 1 : load), "--c": missile.color } as CSSProperties}
-          aria-label={rack.watching ? (boat ? "Back to the boat" : "Back to the jet") : `Fire the ${missile.name} missile`}
+          aria-label={rack.watching ? `Back to the ${kind === "ski" ? "jet ski" : kind}` : `Fire the ${missile.name} missile`}
           {...tap(() => {
             buzz(22);
             actions.fireMissile();

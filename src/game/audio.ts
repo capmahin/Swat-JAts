@@ -124,6 +124,7 @@ export class Sfx {
   private amb: Amb | null = null;
   private ambDuck = 1;
   private thrust = 0.3;
+  private pitch = 1;
   private burn = 0;
   private motorOn = 0;
   private wet = 0;
@@ -767,6 +768,13 @@ export class Sfx {
   }
 
   /** Engine sound: how hard it pushes (0 to 1), and how much of the nitro burns (0 to 1). */
+  /** How high the engine sings: 1 for a jet, more for small craft. */
+  public setTone(v: number): void {
+    if (v === this.pitch) return;
+    this.pitch = v;
+    this.mixAmbience();
+  }
+
   public setThrust(v: number, burn = 0): void {
     this.thrust = clamp01(v);
     this.burn = clamp01(burn);
@@ -795,12 +803,12 @@ export class Sfx {
     const to = (p: AudioParam, v: number, slow = 0.12): void => void p.setTargetAtTime(v, t, slow);
     to(amb.rumble.gain, (0.34 + 0.3 * k + 0.3 * b) * jet);
     to(amb.roar.gain, (0.11 + 0.24 * k + 0.12 * b) * jet);
-    to(amb.roarTone.frequency, 420 + 900 * k + 1500 * b);
+    to(amb.roarTone.frequency, (420 + 900 * k + 1500 * b) * this.pitch);
     to(amb.crackle.gain, (0.05 * k + 0.52 * b) * jet, 0.07);
     to(amb.wind.gain, (0.04 + 0.2 * k * k + 0.12 * b) * jet);
     to(amb.windTone.frequency, 700 + 900 * k + 900 * b);
-    to(amb.whine.gain, (0.0035 + 0.003 * k) * jet);
-    amb.fans.forEach((o, i) => to(o.frequency, (1900 + 1500 * k + 500 * b) * [1, 1.006, 1.52][i], 0.35));
+    to(amb.whine.gain, (0.0035 + 0.003 * k) * jet * (this.pitch > 1.2 ? 1.7 : 1));
+    amb.fans.forEach((o, i) => to(o.frequency, ((1900 + 1500 * k + 500 * b) * [1, 1.006, 1.52][i]) / (this.pitch > 1.2 ? this.pitch * 1.6 : 1), 0.35));
     to(amb.rain.gain, this.wet * 0.075, 0.5);
     to(amb.motor.gain, this.motorOn * 0.6 * (this.ambDuck < 1 ? 0 : 1), 0.06);
     to(amb.bus.gain, this.ambDuck, 0.15);

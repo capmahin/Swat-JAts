@@ -5,7 +5,7 @@ import { RACK, type RackState } from "../game/rack";
 import { UPGRADE_DEFS } from "../game/useGame";
 import { ENDINGS, SCRIPTED_BEATS, STORY_PROLOGUE, STORY_TITLE, beatForSector, type EndingId } from "../game/story";
 import { GUIDE, GuideIcon, SPECIALS } from "./dossier";
-import { JET_STYLES, SHIP_COLORS, SHIP_JETS } from "../game/vector";
+import { craftKind, JET_STYLES, SHIP_COLORS, SHIP_JETS, type CraftKind } from "../game/vector";
 
 /* -------------------------------------------------------------------------- */
 /*                                  Helpers                                   */
@@ -332,12 +332,13 @@ export function Hud({ hud }: { hud: HudState }): ReactNode {
   );
 }
 
-export function InputHint({ pad = false, boat = false }: { pad?: boolean; boat?: boolean }): ReactNode {
+export function InputHint({ pad = false, kind = "jet" }: { pad?: boolean; kind?: CraftKind }): ReactNode {
+  const boat = kind !== "jet";
   if (pad) {
     return (
       <p className="pad-hint" role="status">
-        <span>{boat ? "Left thumb steers, the turret aims itself" : "Left thumb steers"}</span>
-        <span>Hold Fire, let go when full</span>
+        <span>{kind === "boat" ? "Left thumb steers, the turret aims itself" : "Left thumb steers"}</span>
+        <span>{kind === "ski" ? "Tap Jump to leap" : "Hold Fire, let go when full"}</span>
       </p>
     );
   }
@@ -354,6 +355,12 @@ export function InputHint({ pad = false, boat = false }: { pad?: boolean; boat?:
         <span>Nitro</span>
         <Keycap>F</Keycap>
         <span>Missile</span>
+        {kind === "ski" ? (
+          <>
+            <Keycap>E</Keycap>
+            <span>Jump</span>
+          </>
+        ) : null}
       </div>
       <div className="input-touch items-center gap-2.5 border border-white/10 bg-void/70 px-3 py-2 font-mono text-[10px] tracking-[0.16em] text-white/60 uppercase backdrop-blur-sm">
         <DragGlyph className="h-4 w-4 text-neon-cyan" />
@@ -440,6 +447,11 @@ function jetStatRows(style: (typeof JET_STYLES)[number]): ReadonlyArray<readonly
   ];
 }
 
+/** The three shelves of the hangar. */
+const SHELVES: ReadonlyArray<{ kind: CraftKind; name: string; items: number[] }> = (
+  [["jet", "Jets"], ["boat", "Speedboats"], ["ski", "Jet skis"]] as const
+).map(([kind, name]) => ({ kind, name, items: SHIP_JETS.flatMap((_, i) => (craftKind(i) === kind ? [i] : [])) }));
+
 export function StartOverlay({
   best,
   onStart,
@@ -474,6 +486,12 @@ export function StartOverlay({
   const strip = useRef<HTMLDivElement | null>(null);
   const ship = SHIP_JETS[jet] ?? SHIP_JETS[0];
   const style = JET_STYLES[jet] ?? JET_STYLES[0];
+  const kind = craftKind(jet);
+  const word = { jet: "jet", boat: "boat", ski: "jet ski" }[kind];
+  const shelf = SHELVES.find((s) => s.kind === kind) ?? SHELVES[0];
+  // Coming back to a shelf finds the craft that was picked there last.
+  const picked = useRef<Partial<Record<CraftKind, number>>>({});
+  picked.current[kind] = jet;
 
   // Left and right arrows flick through the hangar.
   useEffect(() => {
@@ -489,15 +507,15 @@ export function StartOverlay({
 
   useEffect(() => {
     const row = strip.current;
-    const card = row?.children[jet];
+    const card = row?.children[shelf.items.indexOf(jet)];
     if (row && card instanceof HTMLElement) row.scrollTo({ left: card.offsetLeft - (row.clientWidth - card.offsetWidth) / 2, behavior: "smooth" });
-  }, [jet]);
+  }, [jet, shelf]);
 
   return (
     <div className="mn absolute inset-0 z-30">
       <div
         className="mn-stage"
-        title={ship.id === "sb1" ? "Drag to turn the boat" : "Drag to turn the jet"}
+        title={`Drag to turn the ${word}`}
         onPointerDown={(event) => {
           last.current = { x: event.clientX, y: event.clientY };
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -548,7 +566,7 @@ export function StartOverlay({
         ) : null}
       </div>
 
-      <section className="mn-spec" aria-label="Selected jet">
+      <section className="mn-spec" aria-label={`Selected ${word}`}>
         <h2 key={jet} className="mn-name">
           {ship.name}
         </h2>
@@ -580,13 +598,25 @@ export function StartOverlay({
         </div>
       </section>
 
-      <div className="mn-strip" ref={strip} role="group" aria-label="Choose your jet">
-        {SHIP_JETS.map((item, index) => (
-          <button key={item.id} type="button" aria-pressed={index === jet} aria-label={`${item.name}, ${item.role}`} onClick={press(() => onJet(index))}>
-            {pictures[index] ? <img src={pictures[index]} alt="" draggable={false} /> : <JetGlyph jet={index} className="h-14 w-14" />}
-            <span>{item.name.split(" ")[0]}</span>
-          </button>
-        ))}
+      <div className="mn-hangar">
+        <div className="mn-kinds" role="group" aria-label="What to drive">
+          {SHELVES.map((s) => (
+            <button key={s.kind} type="button" aria-pressed={s.kind === kind} onClick={press(() => s.kind !== kind && onJet(picked.current[s.kind] ?? s.items[0]))}>
+              {s.name}
+            </button>
+          ))}
+        </div>
+        <div key={kind} className="mn-strip" ref={strip} role="group" aria-label={`Choose your ${word}`}>
+          {shelf.items.map((index) => {
+            const item = SHIP_JETS[index];
+            return (
+              <button key={item.id} type="button" aria-pressed={index === jet} aria-label={`${item.name}, ${item.role}`} onClick={press(() => onJet(index))}>
+                {pictures[index] ? <img src={pictures[index]} alt="" draggable={false} /> : kind === "jet" || pictures.length === 0 ? <JetGlyph jet={index} className="h-14 w-14" /> : <i className="mn-blank" />}
+                <span>{item.name.split(" ")[0]}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
       {best > 0 ? <p className="mn-best">Best score {best.toLocaleString("en-US")}</p> : null}
     </div>
@@ -910,7 +940,8 @@ export function StoryLog({
   const controls: ReadonlyArray<readonly [string, string]> = [
     ["Mouse", "Move it to fly: the jet turns toward the cursor and the guns aim there"],
     ["Keyboard", "WASD / arrow keys. W climbs, S dives. Move the mouse to take over again"],
-    ["Speedboat", "Pick SB-1 in the hangar. A and D steer, W is full throttle, S slows down. The turret follows the mouse, or finds its own target. Big leaps off the waves give points"],
+    ["Boats and jet skis", "Pick one in the hangar. A and D steer, W is full throttle, S slows down. The turret follows the mouse, or finds its own target. Big leaps off the waves give points"],
+    ["Jump", "E on a jet ski. A jump off a wave or with nitro goes higher and gives points"],
     ["Nitro", "Hold Shift, or push the mouse wheel up. The tank lasts about 4 seconds and refills by itself. X brakes"],
     ["Cockpit", "C sits you in the pilot's seat, C again goes back outside. All buttons on the side panels work"],
     ["Cockpit systems", "T auto pilot · Y auto shot · H night vision. Steering yourself takes over from the auto pilot"],

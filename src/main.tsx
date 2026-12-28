@@ -8,6 +8,7 @@ import "./index.css";
 import "./menu.css";
 import App from "./App";
 import { portal } from "./game/portal";
+import { isHolder } from "./game/sideways";
 
 function start(): void {
   createRoot(document.getElementById("root")!).render(
@@ -21,7 +22,7 @@ function start(): void {
 const art = document.querySelector<HTMLImageElement>("#cover img");
 const wait = (ms: number): Promise<void> => new Promise((done) => window.setTimeout(done, ms));
 const online = portal.open();
-void Promise.race([art?.decode().catch(() => undefined), wait(600)])
+if (!isHolder()) void Promise.race([art?.decode().catch(() => undefined), wait(600)])
   .then(() => wait(60))
   .then(() => online)
   .then(start);

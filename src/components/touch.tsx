@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { CRAZY } from "../game/edition";
 import { RACK } from "../game/rack";
+import { page } from "../game/sideways";
 import type { HudState } from "../game/types";
 import type { GameActions } from "../game/useGame";
+import { detail } from "../game3d/detail";
 import { hold, tap } from "./cockpit";
 import "../touch.css";
 
@@ -36,16 +38,32 @@ export function usePortrait(): boolean {
   return portrait;
 }
 
+/** Phones get a lighter picture, chosen when the page loads. Loads it again if a mouse turns into a finger or back, as in the phone view of a desktop browser. */
+export function useRightDevice(idle: boolean): void {
+  useEffect(() => {
+    if (CRAZY || !idle) return;
+    const see = (): void => {
+      if (coarse() !== detail.phone) (page() ?? window).location.reload();
+    };
+    const finger = window.matchMedia?.("(pointer: coarse)");
+    see();
+    finger?.addEventListener("change", see);
+    return () => finger?.removeEventListener("change", see);
+  }, [idle]);
+}
+
 /** Fills the screen and turns it sideways, where the phone allows that. CrazyGames does both by itself. */
 export function goWide(): void {
-  if (CRAZY) return;
+  // The whole page fills the screen, not the frame in it: a frame on its own would lose its turn.
+  const top = page();
+  if (CRAZY || !top) return;
   const turn = (): void => {
-    const way = screen.orientation as (ScreenOrientation & { lock?: (to: string) => Promise<void> }) | undefined;
+    const way = top.screen.orientation as (ScreenOrientation & { lock?: (to: string) => Promise<void> }) | undefined;
     way?.lock?.("landscape").catch(() => undefined);
   };
   try {
-    if (document.fullscreenElement) turn();
-    else void document.documentElement.requestFullscreen?.({ navigationUI: "hide" }).then(turn, () => undefined);
+    if (top.document.fullscreenElement) turn();
+    else void top.document.documentElement.requestFullscreen?.({ navigationUI: "hide" }).then(turn, () => undefined);
   } catch {
     /* Without it the game runs in the browser window. */
   }

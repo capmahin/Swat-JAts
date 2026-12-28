@@ -3,9 +3,9 @@
  * screen, so the thumbs find everything in the same place on every phone.
  */
 .is-touch {
-  --notch-l: env(safe-area-inset-left, 0px);
-  --notch-r: env(safe-area-inset-right, 0px);
-  --notch-b: env(safe-area-inset-bottom, 0px);
+  --notch-l: var(--safe-l, env(safe-area-inset-left, 0px));
+  --notch-r: var(--safe-r, env(safe-area-inset-right, 0px));
+  --notch-b: var(--safe-b, env(safe-area-inset-bottom, 0px));
   --unit: clamp(12px, min(2.05vw, 4.35vh), 22px);
   -webkit-touch-callout: none;
   user-select: none;

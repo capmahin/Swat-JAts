@@ -224,6 +224,8 @@ export class Tracers {
     );
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 7;
+    // Nothing to draw until the first shot.
+    this.mesh.count = 0;
   }
 
   public begin(): void {

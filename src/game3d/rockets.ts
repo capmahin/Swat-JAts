@@ -1,5 +1,6 @@
 /** Everything that flies on its own motor: a slim air-to-air missile, a small carrier drone, and their stuttering flames. */
 import * as THREE from "three";
+import { detail } from "./detail";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 /** Collects painted parts. `tint` is how much of the machine's own colour a part takes on; above 1 it is a lamp. */
@@ -103,7 +104,7 @@ export function carrierGeometry(): THREE.BufferGeometry {
  * that fades out under a floor line (`aFloor`: its height, and how deep the picture goes). */
 export function rocketPaint(share = 1): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.27, metalness: 0.62, side: THREE.DoubleSide });
-  if (share < 1) Object.assign(m, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
+  if (share < 1) Object.assign(m, { transparent: true, forceSinglePass: detail.phone, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
   const dim = share < 1;
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute float aTint; varying float vTint;").replace("#include <color_vertex>", "vColor = color; vTint = aTint;\n#ifdef USE_INSTANCING_COLOR\nvColor = mix(color, instanceColor * (0.3 + 0.7 * instanceColor), min(aTint, 1.0));\n#endif");
@@ -134,7 +135,7 @@ export class Beads {
 
   constructor(missiles: number) {
     this.mesh = new THREE.InstancedMesh(
-      new THREE.SphereGeometry(1, 14, 10),
+      new THREE.SphereGeometry(1, detail.phone ? 10 : 14, detail.phone ? 7 : 10),
       // Balls of light: brightest where the eye looks through the most gas, gone at the rim.
       new THREE.ShaderMaterial({
         // Pure light: it adds to the picture and never covers it, so the alpha stays 0.

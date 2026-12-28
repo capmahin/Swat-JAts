@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { AIR, AIR_FN, installAir, SKY_FN, type Sky, skyTexture, solveSky, writeSky } from "./atmosphere";
 import { Cloudscape, SHADE_FN } from "./cloudscape";
+import { Pool, settled, Sheets } from "./bundle";
 import { detail } from "./detail";
 import { Mirror } from "./mirror";
 import { LAMP_HEAD, lampGeometry, meterUv, railGeometry, roadDistance, roadIndex, roadInTile, Traffic } from "./roads";
@@ -192,6 +193,96 @@ vec3 groundAt(vec3 n, float gully){
   return c;
 }`;
 
+/**
+ * The same ground for phones: one look per surface instead of three to six, taken from the side that faces the pixel
+ * most, and the plain texture reads their graphics chips are quick at. Colors, snow, surf and rain are unchanged.
+ */
+const LEAN_GROUND = `
+varying vec3 vWp, vWn;
+uniform sampler2D uNoise, tRock, tRockN, tGrass, tGrassN, tSand, tSandN;
+uniform float uRain, uTime, uSnow; uniform vec3 uSun;
+vec3 gNormal, gX, gY; float gRough;
+${SHADE_FN}
+vec3 rockAt(vec3 n){
+  vec3 w = abs(n); vec2 side = w.y > max(w.x, w.z) ? vWp.xz : w.x > w.z ? vWp.zy : vWp.xy;
+  /* The side changes in a jump, so the size of a pixel is taken from the place itself. */
+  vec2 sx = vec2(length(gX), 0.0), sy = vec2(0.0, length(gY));
+  vec4 wn = textureGrad(tRockN, side / 143.0, sx / 143.0, sy / 143.0); vec3 wide = textureGrad(tRock, side / 143.0, sx / 143.0, sy / 143.0).rgb;
+  vec3 near = vec3(0.4); vec4 nn = vec4(0.5, 0.5, 0.9, 0.8);
+  float far = smoothstep(${detail.rock[0]}.0, ${detail.rock[1]}.0, length(vWp - cameraPosition));
+  if (far < 1.0) { vec4 a = textureGrad(tRockN, side / 26.0, sx / 26.0, sy / 26.0); near = mix(textureGrad(tRock, side / 26.0, sx / 26.0, sy / 26.0).rgb, near, far); nn = mix(a, nn, far); }
+  vec2 b = (nn.xy - 0.5) * 2.0 + (wn.xy - 0.5) * 2.4;
+  gNormal = normalize(n + (w.y > max(w.x, w.z) ? vec3(b.x, 0.0, b.y) : w.x > w.z ? vec3(0.0, b.y, b.x) : vec3(b, 0.0)) * 0.72);
+  gRough = nn.z * 0.9;
+  float bed = texture2D(uNoise, vec2(vWp.y / 170.0 + wide.g * 0.35, (vWp.x + vWp.z) / 2600.0)).b;
+  vec3 tint = mix(vec3(0.33, 0.32, 0.31), vec3(0.56, 0.5, 0.43), smoothstep(0.34, 0.66, bed));
+  return near * (0.5 + wide * 1.6) * tint * mix(1.0, nn.w * wn.w * 1.5, 0.9);
+}
+vec3 groundAt(vec3 n, float gully){
+  gX = dFdx(vWp); gY = dFdy(vWp);
+  vec4 na = texture2D(uNoise, vWp.xz / 410.0), nb = texture2D(uNoise, vWp.xz / 61.0);
+  vec2 g13 = vWp.xz / 13.0;
+  gNormal = n; gRough = 0.9;
+  if (vWp.y < -1.2) return vec3(0.0);
+  float A = na.b, B = nb.b, fine = nb.a;
+  float up = n.y + (A - 0.5) * 0.14 + (B - 0.5) * 0.16 - gully * 0.075;
+  float kRock = max(1.0 - smoothstep(0.7, 0.84, up), smoothstep(210.0, 330.0, vWp.y + (A - 0.5) * 130.0));
+  float kSand = (1.0 - smoothstep(3.0, 6.5, vWp.y + (B - 0.5) * 5.0)) * (1.0 - kRock * 0.7);
+  float high = vWp.y + (A - 0.5) * 130.0 + (B - 0.5) * 60.0;
+  float line = 250.0 * uSnow;
+  float kSnow = smoothstep(265.0 - line, 335.0 - line, high - gully * 34.0) * smoothstep(0.6 - 0.24 * uSnow, 0.74 - 0.16 * uSnow, up + (fine - 0.5) * 0.34 + smoothstep(330.0, 460.0, high + line * 0.6) * 0.12);
+  kSnow *= smoothstep(2.0, 6.0, vWp.y);
+  vec3 c = vec3(0.0), soft = n; float rough = 0.95;
+  if (kRock < 0.97) {
+    if (kSand < 0.97) {
+      c = texture2D(tGrass, g13).rgb * (0.4 + 2.6 * texture2D(tGrass, g13.yx * 0.18).g);
+      c *= mix(vec3(0.72, 0.8, 0.72), vec3(1.24, 1.08, 0.82), smoothstep(0.35, 0.65, A)) * (0.85 + 0.65 * B);
+      soft = normalize(n + vec3(nb.r - 0.5, 0.0, nb.g - 0.5) * 0.5);
+    }
+    if (kSand > 0.03) {
+      float tide = 1.0 - smoothstep(0.4, 2.4, vWp.y + (B - 0.5) * 1.5);
+      c = mix(c, texture2D(tSand, g13 * 1.44).rgb * mix(1.0, 0.45, tide), kSand);
+      rough = mix(rough, mix(0.9, 0.22, tide), kSand);
+    }
+  }
+  if (kRock > 0.03) {
+    vec3 stone = rockAt(n);
+    stone *= mix(1.0, 0.62 + 0.7 * smoothstep(-0.75, 0.1, gully), smoothstep(25.0, 90.0, vWp.y)) * (1.0 + 0.22 * max(gully, 0.0));
+    c = mix(c, stone, kRock); rough = mix(rough, gRough, kRock); soft = mix(soft, gNormal, kRock);
+  }
+  gNormal = normalize(soft); gRough = rough;
+  c = mix(c, vec3(0.6, 0.68, 0.78) * (0.8 + 0.4 * fine), kSnow); gRough = mix(gRough, 0.62, kSnow); gNormal = normalize(mix(gNormal, n, kSnow * 0.35));
+  if (vWp.y < 2.2) {
+    float edge = vWp.y - 0.35 - 0.45 * sin(uTime * 0.55 + A * 25.0 + B * 9.0);
+    float foam = smoothstep(-0.9, 0.0, edge) * (1.0 - smoothstep(0.0, 0.16, edge)) * smoothstep(0.25, 0.6, fine + 0.25 * smoothstep(-0.25, 0.05, edge));
+    c = mix(c, vec3(0.72, 0.76, 0.78), foam * 0.85); gRough = mix(gRough, 0.7, foam);
+  }
+  c *= 1.0 - uRain * 0.3; gRough = mix(gRough, gRough * 0.62, uRain);
+  return c;
+}`;
+
+/**
+ * Rough things on phones: the soft light of the sky, the sun and a simple sheen. The mirror image of the
+ * sky would hardly show on bark and stone, and working it out is half of what such a pixel costs.
+ */
+const softSky = (frag: string): string =>
+  detail.phone
+    ? frag
+        .replace("#include <lights_physical_pars_fragment>", `#include <lights_physical_pars_fragment>
+          void directSoft(const in IncidentLight l, const in vec3 pos, const in vec3 n, const in vec3 v, const in vec3 cc, const in PhysicalMaterial m, inout ReflectedLight r){
+            vec3 e = saturate(dot(n, l.direction)) * l.color; float a = m.roughness * m.roughness, h = saturate(dot(n, normalize(l.direction + v))), d = h * h * (a * a - 1.0) + 1.0;
+            r.directSpecular += e * (0.0032 * a * a / (d * d * (0.3 + a))); r.directDiffuse += e * BRDF_Lambert(m.diffuseColor);
+          }
+          void skySoft(const in vec3 rad, const in vec3 irr, const in vec3 cc, const in vec3 pos, const in vec3 n, const in vec3 v, const in vec3 cn, const in PhysicalMaterial m, inout ReflectedLight r){
+            r.indirectDiffuse += m.diffuseColor * irr * (0.96 * RECIPROCAL_PI);
+          }
+          #undef RE_Direct
+          #define RE_Direct directSoft
+          #undef RE_IndirectSpecular
+          #define RE_IndirectSpecular skySoft`)
+        .replace("#include <lights_fragment_maps>", "#if defined( USE_ENVMAP ) && defined( RE_IndirectDiffuse )\n iblIrradiance += getIBLIrradiance( geometryNormal );\n#endif")
+    : frag;
+
 /** Reads the planar mirror picture, bending the lookup by the surface ripple. */
 const MIRROR_FN = `
 uniform sampler2D uMirror; uniform mat4 uMirrorM;
@@ -212,8 +303,77 @@ interface Tile {
   /** Surfaces that face the mirror and would block it. */
   flat: THREE.Object3D[];
   piers: THREE.Object3D | null;
+  /** The land, in full and with a quarter of the triangles. Only phones have the second. */
+  ground: THREE.Mesh;
+  near: THREE.BufferGeometry;
+  coarse: THREE.BufferGeometry | null;
+  woods: THREE.InstancedMesh | null;
+  /** Its pieces in the shared drawing jobs of phones. */
+  slots: { far: number; road: number; beam: number };
+  key: string;
   cx: number;
   cz: number;
+}
+
+/** The land with every second row and column left out: which points stay, and the triangles between them. The rim keeps all its points, so it fits both kinds of neighbours. */
+let sparse: { from: number[]; index: number[] } | null = null;
+function sparseGrid(): { from: number[]; index: number[] } {
+  if (sparse) return sparse;
+  const V = SEG + 1;
+  const index: number[] = [];
+  const seen = new Map<number, number>();
+  const tri = (...p: number[]): void => p.forEach((i) => {
+    if (!seen.has(i)) seen.set(i, seen.size);
+    index.push(seen.get(i)!);
+  });
+  for (let j = 0; j < SEG; j += 2) {
+    for (let i = 0; i < SEG; i += 2) {
+      const at = (x: number, y: number): number => (j + y) * V + i + x;
+      const [l, r, t, b] = [i === 0, i + 2 === SEG, j === 0, j + 2 === SEG];
+      if (!(l || r || t || b)) {
+        tri(at(0, 0), at(0, 2), at(2, 0));
+        tri(at(2, 0), at(0, 2), at(2, 2));
+        continue;
+      }
+      // Around the middle point, with an extra point on each side that lies on the rim.
+      const ring = [at(0, 0), ...(l ? [at(0, 1)] : []), at(0, 2), ...(b ? [at(1, 2)] : []), at(2, 2), ...(r ? [at(2, 1)] : []), at(2, 0), ...(t ? [at(1, 0)] : [])];
+      ring.forEach((p, k) => tri(at(1, 1), p, ring[(k + 1) % ring.length]));
+    }
+  }
+  return (sparse = { from: [...seen.keys()], index });
+}
+
+function coarseLand(g: THREE.BufferGeometry, x: number, z: number): THREE.BufferGeometry {
+  const { from, index } = sparseGrid();
+  const out = pick(g, from, x, z);
+  const y = out.getAttribute("position").array;
+  const shown: number[] = [];
+  for (let i = 0; i < index.length; i += 3) {
+    const [a, b, c] = [index[i], index[i + 1], index[i + 2]];
+    // The deep sea floor is never seen.
+    if (y[a * 3 + 1] > -46 || y[b * 3 + 1] > -46 || y[c * 3 + 1] > -46) shown.push(a, b, c);
+  }
+  out.setIndex(shown);
+  return out;
+}
+
+/** The listed points of a surface, moved to their place in the world. Without a list: all of them. */
+function pick(g: THREE.BufferGeometry, from: number[] | null, x: number, z: number): THREE.BufferGeometry {
+  const out = new THREE.BufferGeometry();
+  for (const [name, a] of Object.entries(g.attributes)) {
+    const [n, size, src] = [from ? from.length : a.count, a.itemSize, a.array];
+    const array = new Float32Array(n * size);
+    for (let i = 0; i < n; i += 1) {
+      const at = (from ? from[i] : i) * size;
+      for (let k = 0; k < size; k += 1) array[i * size + k] = src[at + k];
+      if (name !== "position") continue;
+      array[i * size] += x;
+      array[i * size + 2] += z;
+    }
+    out.setAttribute(name, new THREE.BufferAttribute(array, size));
+  }
+  out.computeBoundingSphere();
+  return out;
 }
 
 interface Lighthouse {
@@ -254,6 +414,7 @@ export class World {
   private readonly tiles = new Map<string, Tile | null>();
   private queue: Array<[number, number]> = [];
   private center = "";
+  private poolsAt = "";
   /** The tile being built, on devices that spread it over several frames. */
   private job: { i: number; j: number; work: Generator<void, Tile | null> } | null = null;
   /** Share of the trees and small things drawn, lowered when a phone can't keep up. */
@@ -288,6 +449,8 @@ export class World {
   private readonly leafGeo: THREE.BufferGeometry;
   private readonly treeMat: THREE.MeshStandardMaterial;
   private readonly bushGeo: THREE.BufferGeometry;
+  private readonly farSpruce: THREE.BufferGeometry | null = null;
+  private readonly farLeaf: THREE.BufferGeometry | null = null;
   private readonly roofGeo: THREE.BufferGeometry;
   private readonly steel: THREE.MeshStandardMaterial;
   private readonly tankGeo: THREE.BufferGeometry;
@@ -310,12 +473,21 @@ export class World {
   private readonly brick: THREE.MeshStandardMaterial;
   private readonly capGeo: THREE.BufferGeometry;
   private readonly capMat = new THREE.MeshStandardMaterial({ color: "#6b2a22", roughness: 0.6, metalness: 0.4 });
-  private readonly lampGeo = new THREE.SphereGeometry(4, 12, 10);
+  private readonly lampGeo = new THREE.SphereGeometry(4, detail.phone ? 8 : 12, detail.phone ? 5 : 10);
   private readonly lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(7, 5, 2.6) });
   private readonly beamGeo: THREE.BufferGeometry;
   private readonly beamMat: THREE.ShaderMaterial;
   private readonly bin: Array<{ dispose(): void }> = [];
 
+  /** Phones only: far land, all roads and everything built, each in one drawing job. */
+  private readonly far: Sheets | null = null;
+  private readonly roads: Sheets | null = null;
+  private readonly beams: Sheets | null = null;
+  private readonly pools: Record<"house" | "roof" | "window" | "tank" | "lamp" | "tower" | "cap" | "bulb", Pool> | null = null;
+  private readonly frustum = new THREE.Frustum();
+  private readonly sight = new THREE.Matrix4();
+  private readonly ball = new THREE.Sphere();
+  private readonly at = new THREE.Vector3();
   private bakeScene: THREE.Scene | null = null;
   private drift = 0;
   private readonly lastEye = new THREE.Vector3();
@@ -383,7 +555,8 @@ export class World {
       }),
     );
     this.dome.frustumCulled = false;
-    this.dome.renderOrder = -10;
+    // Phones draw the sky last of all solid things, so only where it shows.
+    this.dome.renderOrder = detail.phone ? 2 : -10;
 
     this.ocean = new THREE.Mesh(
       seaGeometry(),
@@ -462,6 +635,7 @@ export class World {
     this.ocean.frustumCulled = false;
     this.seabed = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#02101c" }));
     this.seabed.position.y = -61;
+    if (detail.phone) this.seabed.renderOrder = 1;
 
     // Flat cloud cards are enough for the mirror; the main view gets the real, marched ones.
     this.clouds = new Clouds(this.u, FOG_FN);
@@ -481,21 +655,23 @@ export class World {
         });
         sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vWp, vWn;").replace("#include <begin_vertex>", WORLD_VERT);
         sh.fragmentShader = sh.fragmentShader
-          .replace("#include <common>", `#include <common>\n${GROUND}`)
+          .replace("#include <common>", `#include <common>\n${detail.phone ? LEAN_GROUND : GROUND}`)
           .replace("#include <color_fragment>", color)
           .replace("#include <roughnessmap_fragment>", "float roughnessFactor = clamp(gRough, 0.05, 1.0);")
           .replace("#include <normal_fragment_maps>", "normal = normalize((viewMatrix * vec4(gNormal, 0.0)).xyz);")
           .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n{ float shade = cloudShade(vWp); reflectedLight.directDiffuse *= shade; reflectedLight.directSpecular *= shade; }");
+        sh.fragmentShader = softSky(sh.fragmentShader);
       };
       return m;
     };
-    this.land = ground(new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 0.75 }), "land", `
+    const soil = (): THREE.MeshStandardMaterial => ground(new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 0.75 }), "land", `
       { vec3 n0 = normalize(vWn);
         diffuseColor.rgb = mix(vColor, groundAt(n0, vColor.r * 2.0 - 1.0), smoothstep(-1.2, 0.6, vWp.y));
         /* Broken water over the shallows, seen through the surface. */
         float br = smoothstep(-5.5, -0.8, vWp.y) * (1.0 - step(-0.6, vWp.y)); if (br > 0.0) { float w = texture2D(uNoise, vWp.xz / 37.0 + uTime * 0.012).a, l = sin(vWp.y * 2.6 + uTime * 0.8 + w * 7.0); diffuseColor.rgb += br * smoothstep(0.35, 0.95, l) * smoothstep(0.42, 0.68, w) * 0.75; } }`);
+    this.land = soil();
     this.boulder = ground(new THREE.MeshStandardMaterial({ envMapIntensity: 0.75 }), "boulder", "gX = dFdx(vWp); gY = dFdy(vWp); diffuseColor.rgb = rockAt(normalize(vWn)) * 0.95; { float cap = smoothstep(0.35, 0.75, gNormal.y) * smoothstep(0.2, 0.7, uSnow); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.6, 0.68, 0.78), cap); gRough = mix(gRough, 0.62, cap); }");
-    const stone = new THREE.IcosahedronGeometry(1, 2);
+    const stone = new THREE.IcosahedronGeometry(1, detail.phone ? 1 : 2);
     const sp = stone.getAttribute("position");
     for (let i = 0; i < sp.count; i += 1) {
       const [x, y, z] = [sp.getX(i), sp.getY(i), sp.getZ(i)];
@@ -525,10 +701,16 @@ export class World {
         .replace("#include <common>", "#include <common>\nuniform float uSnow; varying float vTop;")
         // Snow settles on the upper side of every crown, and patchily.
         .replace("#include <map_fragment>", "#include <map_fragment>\n { float lit = dot(diffuseColor.rgb, vec3(0.33)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.7, 0.8), smoothstep(0.35, 0.95, vTop + lit * 1.6) * smoothstep(0.3, 1.0, uSnow) * 0.7); }\n diffuseColor.a = min(1.0, diffuseColor.a * (1.0 + length(vViewPosition) / 260.0));");
+      sh.fragmentShader = softSky(sh.fragmentShader);
     };
     this.spruceGeo = this.makeTree([[0, 0, 0.5, 1, 11.5, 23]], [[0.5, 0, 1, 0.5, 9.5, 6.5], [0.5, 0, 1, 0.5, 6, 12]]);
     this.bushGeo = this.makeTree([[0.5, 0.5, 1, 1, 6.5, 4.6]], [[0.54, 0.54, 0.96, 0.9, 5.4, 2.6]], 3);
     this.leafGeo = this.makeTree([[0.5, 0.5, 1, 1, 13, 13]], [[0.54, 0.54, 0.96, 0.9, 9.5, 11.2]], 4);
+    if (detail.phone) {
+      this.bushGeo = this.makeTree([[0.5, 0.5, 1, 1, 6.5, 4.6]], [[0.54, 0.54, 0.96, 0.9, 5.4, 2.6]], 1, 2);
+      this.farSpruce = this.makeTree([[0, 0, 0.5, 1, 11.5, 23]], [[0.5, 0, 1, 0.5, 7.6, 8]], 0, 2);
+      this.farLeaf = this.makeTree([[0.5, 0.5, 1, 1, 13, 13]], [[0.54, 0.54, 0.96, 0.9, 11, 8]], 0, 2);
+    }
 
     const std = (p: Pbr, o: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial =>
       new THREE.MeshStandardMaterial({ map: p.map, normalMap: p.normal, roughnessMap: p.orm, metalnessMap: p.orm, roughness: 1, metalness: 1, ...o });
@@ -633,23 +815,41 @@ export class World {
           gl_FragColor = vec4(vec3(1.0, 0.82, 0.52) * a, 1.0);
         }`,
     });
+    if (detail.phone) {
+      const beam = this.steel.clone();
+      // Painted copies need a shader of their own, and a material that changes between two of them is slow.
+      const painted = this.steel.clone();
+      const rim = SEG * 2;
+      this.far = new Sheets(settled(soil()), 121, (SEG / 2 + 1) ** 2 + rim * 2, (SEG / 2) ** 2 * 6 + rim * 12);
+      this.roads = new Sheets(settled(this.roadMat), 80, 480, 0);
+      this.beams = new Sheets(settled(beam), 80, 1440, 0);
+      // Windows are flat here: nobody sees how thick the glass is.
+      const glass = mergeGeometries([-3.4, 0, 3.4].flatMap((x) => [1, -1].map((s) => new THREE.PlaneGeometry(1.5, 2).rotateY(s > 0 ? 0 : Math.PI).translate(x, 4.4, 4.61 * s))));
+      this.bin.push(glass, beam, painted, this.far, this.roads, this.beams);
+      const near = detail.built + TILE / 2;
+      this.pools = {
+        house: new Pool(this.houseGeo, this.houseMat, true, near), roof: new Pool(this.roofGeo, painted, true, near), window: new Pool(glass, this.windowMat, false, near), tank: new Pool(this.tankGeo, painted, true, near),
+        lamp: new Pool(this.streetGeo, this.streetMat, false, Infinity), tower: new Pool(this.towerGeo, this.brick, false, near), cap: new Pool(this.capGeo, this.capMat, false, near), bulb: new Pool(this.lampGeo, this.lampMat, false, Infinity),
+      };
+      this.group.add(this.far.mesh, this.roads.mesh, this.beams.mesh, ...Object.values(this.pools).map((p) => p.mesh));
+    }
     this.apply(1);
   }
 
   /* ------------------------------ Builders ------------------------------ */
 
   /** Crossed cards from the tree atlas, plus level ones so a forest looks full from the air. */
-  private makeTree(upright: number[][], level: number[][], lean = 0): THREE.BufferGeometry {
+  private makeTree(upright: number[][], level: number[][], lean = 0, cards = 3): THREE.BufferGeometry {
     const parts: THREE.BufferGeometry[] = [];
     const uvs = (g: THREE.BufferGeometry, [u0, v0, u1, v1]: number[]): void => {
       const uv = g.getAttribute("uv");
       for (let i = 0; i < uv.count; i += 1) uv.setXY(i, u0 + (u1 - u0) * uv.getX(i), v1 + (v0 - v1) * uv.getY(i));
     };
     for (const c of upright) {
-      for (let k = 0; k < 3; k += 1) {
+      for (let k = 0; k < cards; k += 1) {
         const g = new THREE.PlaneGeometry(c[4], c[5]).translate(0, c[5] / 2, 0);
         uvs(g, c);
-        parts.push(g.rotateY((k / 3) * Math.PI));
+        parts.push(g.rotateY((k / cards) * Math.PI));
       }
     }
     for (const c of level) {
@@ -781,7 +981,19 @@ export class World {
     g.setIndex(shown);
     const group = new THREE.Group();
     group.position.set(ox, 0, oz);
-    group.add(new THREE.Mesh(g, this.land));
+    const ground = new THREE.Mesh(g, this.land);
+    group.add(ground);
+    let coarse: THREE.BufferGeometry | null = null;
+    const slots = { far: -1, road: -1, beam: -1 };
+    const key = `${tx},${tz}`;
+    const pools = this.pools;
+    if (detail.phone) {
+      yield;
+      coarse = coarseLand(g, ox, oz);
+      yield;
+      slots.far = this.far?.add(coarse) ?? -1;
+      yield;
+    }
 
     // Ground height read back from the tile's own grid: far cheaper than the noise.
     const at = (x: number, z: number): number => {
@@ -873,7 +1085,18 @@ export class World {
       return m;
     };
     yield;
-    for (const m of [scatter(spruce, this.spruceGeo, this.treeMat, 0.3), scatter(leafy, this.leafGeo, this.treeMat, 0.4)]) if (m) forests.push(m);
+    for (const m of [scatter(spruce, this.spruceGeo, this.treeMat, 0.3), scatter(leafy, this.leafGeo, this.treeMat, 0.4)]) {
+      if (!m) continue;
+      m.userData.leafy = m.geometry === this.leafGeo;
+      forests.push(m);
+    }
+    // Far away one kind of tree has to do for the whole tile: half the draw calls.
+    let woods: THREE.InstancedMesh | null = null;
+    if (this.farSpruce && this.farLeaf) {
+      const some = [...spruce, ...leafy].filter((_, i) => hash2(i, seed, 15) < detail.woods[2]);
+      woods = scatter(some, leafy.length > spruce.length ? this.farLeaf : this.farSpruce, this.treeMat, 0.35);
+      if (woods) woods.visible = false;
+    }
     yield;
     rocks.sort((a, b) => b.elements[5] - a.elements[5]);
     for (const m of [scatter(rocks, this.boulderGeo, this.boulder), scatter(bushes, this.bushGeo, this.treeMat, 0.5)]) {
@@ -883,7 +1106,13 @@ export class World {
     }
     yield;
     const built: THREE.Object3D[] = [];
-    for (const m of [
+    const dye = (vary: number) => (i: number): THREE.Color => tone.setRGB(1 + (hash2(i, seed, 12) - 0.4) * vary, 1 + (hash2(i, seed, 13) - 0.5) * vary * 0.7, 1 + (hash2(i, seed, 14) - 0.55) * vary);
+    if (pools) {
+      pools.house.add(key, houses, ox, oz, TILE, dye(0.35));
+      pools.roof.add(key, houses, ox, oz, TILE, dye(0.4));
+      pools.window.add(key, houses, ox, oz, TILE, null);
+      pools.tank.add(key, tanks, ox, oz, TILE, dye(0.25));
+    } else for (const m of [
       scatter(houses, this.houseGeo, this.houseMat, 0.35),
       scatter(houses, this.roofGeo, this.steel, 0.4),
       scatter(houses, this.windowGeo, this.windowMat),
@@ -893,13 +1122,20 @@ export class World {
     yield;
     const way = roadInTile(ox, oz, TILE, groundHeight);
     if (way) {
-      const road = new THREE.Mesh(way.road, this.roadMat);
-      const deck = new THREE.Mesh(way.deck, this.steel);
-      group.add(road, deck);
-      flat.push(road, deck);
+      if (this.roads && this.beams) {
+        const [a, b] = [pick(way.road, null, ox, oz), pick(way.deck, null, ox, oz)];
+        slots.road = this.roads.add(a);
+        slots.beam = this.beams.add(b);
+      } else {
+        const road = new THREE.Mesh(way.road, this.roadMat);
+        const deck = new THREE.Mesh(way.deck, this.steel);
+        group.add(road, deck);
+        flat.push(road, deck);
+      }
       piers = scatter(way.piers, this.pierGeo, this.concrete);
       if (piers) built.push(piers);
-      scatter(way.lamps, this.streetGeo, this.streetMat);
+      if (pools) pools.lamp.add(key, way.lamps, ox, oz, TILE, null);
+      else scatter(way.lamps, this.streetGeo, this.streetMat);
       const haze = scatter(way.lamps, this.hazeGeo, this.hazeMat);
       if (haze) haze.renderOrder = 3;
       for (const m of [scatter(way.rails, this.railGeo, this.steel), scatter(way.lamps, this.postGeo, this.steel), haze]) if (m) fine.push(m);
@@ -919,9 +1155,17 @@ export class World {
       cone.visible = false;
       beam.userData.cone = cone;
       beam.add(cone);
-      const walls = [new THREE.Mesh(this.towerGeo, this.brick), new THREE.Mesh(this.capGeo, this.capMat)];
-      tower.add(...walls, bulb, beam);
-      built.push(...walls);
+      if (pools) {
+        const foot = [new THREE.Matrix4().setPosition(light)];
+        pools.tower.add(key, foot, ox, oz, TILE, null);
+        pools.cap.add(key, foot, ox, oz, TILE, null);
+        pools.bulb.add(key, [new THREE.Matrix4().setPosition(light.x, light.y + 64, light.z)], ox, oz, TILE, null);
+        tower.add(beam);
+      } else {
+        const walls = [new THREE.Mesh(this.towerGeo, this.brick), new THREE.Mesh(this.capGeo, this.capMat)];
+        tower.add(...walls, bulb, beam);
+        built.push(...walls);
+      }
       group.add(tower);
       lamp = { beam, phase: hash2(tx, tz, 34) * 6.28 };
     }
@@ -932,13 +1176,20 @@ export class World {
         o.matrixAutoUpdate = o === lamp?.beam;
       });
       group.updateMatrixWorld(true);
+      group.updateMatrixWorld = () => lamp?.beam.updateMatrixWorld();
     }
     this.group.add(group);
-    return { group, lamp, fine, forests, built, flat, piers, cx: ox + TILE / 2, cz: oz + TILE / 2 };
+    return { group, lamp, fine, forests, built, flat, piers, ground, near: g, coarse, woods, slots, key, cx: ox + TILE / 2, cz: oz + TILE / 2 };
   }
 
   private dropTile(t: Tile): void {
     this.group.remove(t.group);
+    t.near.dispose();
+    t.coarse?.dispose();
+    this.far?.drop(t.slots.far);
+    this.roads?.drop(t.slots.road);
+    this.beams?.drop(t.slots.beam);
+    for (const p of Object.values(this.pools ?? {})) p.drop(t.key);
     for (const o of t.group.children) {
       if (o instanceof THREE.InstancedMesh) o.dispose();
       else if (o instanceof THREE.Mesh) o.geometry.dispose();
@@ -1137,35 +1388,63 @@ export class World {
     this.sun.target.position.copy(focus);
     this.sun.position.copy(focus).addScaledVector(this.u.uSun.value as THREE.Vector3, 80);
     this.traffic.update(time, focus.x, focus.z);
+    if (this.pools) {
+      for (const p of Object.values(this.pools)) p.settle(eye.x, eye.z, this.poolsAt !== this.center);
+      this.poolsAt = this.center;
+    }
     for (const t of this.tiles.values()) {
       if (!t) continue;
       if (t.lamp) t.lamp.beam.rotation.y = time * 0.5 + t.lamp.phase;
-      const d = Math.max(Math.abs(t.cx - eye.x), Math.abs(t.cz - eye.z));
+      // With fewer things to draw, their distances shrink as well.
+      const d = Math.max(Math.abs(t.cx - eye.x), Math.abs(t.cz - eye.z)) / (0.4 + 0.6 * this.lush);
       for (const o of t.fine) {
         o.visible = d < detail.fine;
         // Rocks are sorted by size: far away only the big ones matter.
         if (o.userData.sorted) (o as THREE.InstancedMesh).count = Math.ceil((o as THREE.InstancedMesh).instanceMatrix.count * (d < detail.fineNear ? 1 : 0.35) * this.lush);
       }
       if (detail.phone) for (const o of t.built) o.visible = d < detail.built;
+      if (t.coarse) {
+        t.ground.visible = d < detail.landNear || t.slots.far < 0;
+        if (t.slots.far >= 0) this.far?.show(t.slots.far, !t.ground.visible);
+        if (t.slots.beam >= 0) this.beams?.show(t.slots.beam, d < detail.trees[1]);
+        for (const f of t.forests) {
+          const leafy = f.userData.leafy as boolean;
+          if (d < detail.treeNear) f.geometry = leafy ? this.leafGeo : this.spruceGeo;
+          else f.geometry = (leafy ? this.farLeaf : this.farSpruce) ?? f.geometry;
+          f.visible = d < detail.trees[1];
+        }
+        if (t.woods) {
+          t.woods.visible = d >= detail.trees[1] && d < 5400;
+          t.woods.count = Math.ceil(t.woods.instanceMatrix.count * this.lush);
+        }
+
+      }
       for (const f of t.forests) f.count = Math.ceil(f.instanceMatrix.count * detail.woods[d < detail.trees[0] ? 0 : d < detail.trees[1] ? 1 : 2] * this.lush);
     }
   }
 
+  /** Leaves out whole tiles of land that the camera can't see, before every single thing on them is looked at. */
+  public aim(camera: THREE.PerspectiveCamera): void {
+    this.frustum.setFromProjectionMatrix(this.sight.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const t of this.tiles.values()) if (t) t.group.visible = this.frustum.intersectsSphere(this.ball.set(this.at.set(t.cx, 170, t.cz), 860));
+  }
+
   /** Draws the mirrored world. Surfaces that lie in the mirror are left out. */
   public reflect(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, hide: readonly THREE.Object3D[]): void {
-    const off: THREE.Object3D[] = [this.ocean, this.seabed, this.rain, this.snow, this.vapour.layer, ...hide].filter((o) => o.visible);
+    const off: THREE.Object3D[] = [this.ocean, this.seabed, this.rain, this.snow, this.vapour.layer, ...(this.roads && this.beams ? [this.roads.mesh, this.beams.mesh] : []), ...hide].filter((o) => o.visible);
     const cones: THREE.Object3D[] = [];
     const eye = camera.position;
     for (const t of this.tiles.values()) {
       if (!t) continue;
+      t.group.visible = true;
       const d = Math.max(Math.abs(t.cx - eye.x), Math.abs(t.cz - eye.z));
       const far = d > detail.mirrorFar;
       if (d > detail.builtMirror) for (const o of t.built) if (o.visible && o !== t.piers) off.push(o);
-      for (const o of far ? [...t.flat, ...t.fine, ...t.forests] : t.flat) if (o.visible) off.push(o);
+      for (const o of far ? [...t.flat, ...t.fine, ...t.forests, ...(t.woods ? [t.woods] : [])] : t.flat) if (o.visible) off.push(o);
       // Close to the road its own pillars would stand in the way of what it mirrors.
       if ((eye.y < 40 || d > detail.builtMirror) && t.piers?.visible) off.push(t.piers);
       const cone = t.lamp?.beam.userData.cone as THREE.Object3D | undefined;
-      if (cone) cones.push(cone);
+      if (cone && (!detail.phone || d < 2600)) cones.push(cone);
     }
     for (const o of off) o.visible = false;
     for (const c of cones) c.visible = true;
@@ -1233,7 +1512,7 @@ export class World {
     this.horizon.dispose();
     this.treeMat.map?.dispose();
     for (const p of Object.values(this.surf)) for (const t of [p.map, p.packed, p.normal, p.orm]) t.dispose();
-    for (const d of [this.boulder, this.boulderGeo, this.spruceGeo, this.leafGeo, this.bushGeo, this.roofGeo, this.steel, this.tankGeo, this.roadMat, this.railGeo, this.postGeo, this.pierGeo, this.concrete, this.streetGeo, this.streetMat, this.hazeGeo, this.hazeMat, ...this.carMats]) d.dispose();
+    for (const d of [this.boulder, this.boulderGeo, this.spruceGeo, this.leafGeo, this.bushGeo, ...(this.farSpruce && this.farLeaf ? [this.farSpruce, this.farLeaf] : []), this.roofGeo, this.steel, this.tankGeo, this.roadMat, this.railGeo, this.postGeo, this.pierGeo, this.concrete, this.streetGeo, this.streetMat, this.hazeGeo, this.hazeMat, ...this.carMats]) d.dispose();
     for (const d of [this.land, this.treeMat, this.houseGeo, this.houseMat, this.windowGeo, this.windowMat, this.towerGeo, this.brick, this.capGeo, this.capMat, this.lampGeo, this.lampMat, this.beamGeo, this.beamMat, ...this.bin]) d.dispose();
   }
 }

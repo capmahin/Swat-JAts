@@ -5,6 +5,7 @@
  */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { detail } from "./detail";
 import { hash2 } from "./textures";
 
 export const ROAD_Y = 13;
@@ -148,13 +149,13 @@ export const railGeometry = (): THREE.BufferGeometry =>
   mergeGeometries([
     meterUv(new THREE.BoxGeometry(0.14, 0.34, 12.5).translate(0, 0.95, 0), 4),
     meterUv(new THREE.BoxGeometry(0.1, 0.12, 12.5).translate(0, 0.45, 0), 4),
-    ...[-4.7, -1.55, 1.55, 4.7].map((z) => meterUv(new THREE.BoxGeometry(0.2, 1.15, 0.2).translate(0, 0.55, z), 4)),
+    ...(detail.phone ? [-3.1, 3.1] : [-4.7, -1.55, 1.55, 4.7]).map((z) => meterUv(new THREE.BoxGeometry(0.2, 1.15, 0.2).translate(0, 0.55, z), 4)),
   ]);
 
 /** A street lamp whose arm reaches over the road. */
 export const lampGeometry = (): THREE.BufferGeometry =>
   mergeGeometries([
-    meterUv(new THREE.CylinderGeometry(0.12, 0.2, 10, 7).translate(0, 5, 0), 3),
+    meterUv(new THREE.CylinderGeometry(0.12, 0.2, 10, detail.phone ? 4 : 7).translate(0, 5, 0), 3),
     meterUv(new THREE.BoxGeometry(3.6, 0.14, 0.14).translate(-1.7, 9.95, 0), 3),
     meterUv(new THREE.BoxGeometry(1.3, 0.22, 0.5).translate(-3.3, 9.9, 0), 3),
   ]);

@@ -40,6 +40,8 @@ export class VolumetricPass extends Pass {
     shared: Record<string, THREE.IUniform>,
   ) {
     super();
+    // Phones add the light in the last pass of the frame, which saves a pass over the whole picture.
+    this.needsSwap = !detail.phone;
     const common = {
       tDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Matrix4() },
       uSun: shared.uSun, uGlow: shared.uGlow, uHorizon: shared.uHorizon, uNoise: shared.uNoise, uTime: shared.uTime, uLamps: shared.uLamps, uFog: shared.uFog, uLight: shared.uLight,
@@ -122,6 +124,11 @@ export class VolumetricPass extends Pass {
     this.quad = new FullScreenQuad(this.march);
   }
 
+  /** The light alone, as a small picture. */
+  public get light(): THREE.Texture {
+    return this.half.texture;
+  }
+
   /** Shows the missile menu's picture. */
   public lay(u: { tDeck: THREE.IUniform; uDeck: THREE.IUniform }): void {
     Object.assign(this.mix.uniforms, u);
@@ -144,7 +151,7 @@ export class VolumetricPass extends Pass {
     const cam = this.camera;
     this.depth = read.depthTexture;
     const sun = this.march.uniforms.uSun.value as THREE.Vector3;
-    for (const m of [this.march, this.mix]) {
+    for (const m of detail.phone ? [this.march] : [this.march, this.mix]) {
       m.uniforms.tDepth.value = read.depthTexture;
       (m.uniforms.uInvProj.value as THREE.Matrix4).copy(cam.projectionMatrixInverse);
       (m.uniforms.uCam.value as THREE.Matrix4).copy(cam.matrixWorld);
@@ -172,6 +179,7 @@ export class VolumetricPass extends Pass {
     this.quad.material = this.march;
     renderer.setRenderTarget(this.half);
     this.quad.render(renderer);
+    if (detail.phone) return;
     this.quad.material = this.mix;
     this.mix.uniforms.tDiffuse.value = read.texture;
     renderer.setRenderTarget(this.renderToScreen ? null : write);

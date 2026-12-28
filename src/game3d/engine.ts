@@ -23,6 +23,7 @@ import { portrait } from "./portraits";
 import { Poster } from "./poster";
 import { Beads, carrierGeometry, rocketGeometry, rocketPaint } from "./rockets";
 import { MissileDeck } from "./deck";
+import { GlowPass, smallColor } from "./glow";
 import { DRONE_TIPS, Drones, MAX_DRONES } from "./drones";
 import { hullSurface, noiseTile } from "./textures";
 import { VolumetricPass } from "./volumetric";
@@ -48,6 +49,7 @@ clearcoatSpecularDirect = min(clearcoatSpecularDirect, vec3(0.08));
 const V3 = THREE.Vector3;
 type V3 = THREE.Vector3;
 const BEST_KEY = "vectorline.best.v1";
+const PACE_KEY = "swatjats.pace.v1";
 const MAX_MARK = 7;
 const MAX_LASER = 10;
 const MISSILE_INTERVAL = [0, 2.7, 2.15, 1.75, 1.4, 1.1, 0.9, 0.72];
@@ -209,6 +211,9 @@ const FINAL_FRAG = `
 uniform sampler2D tDiffuse; uniform float uTime, uBoost, uHurt, uGold, uSat, uExposure, uContrast; uniform vec3 uShadow, uMid, uHigh; varying vec2 vUv;
 uniform sampler2D tDepth; uniform mat4 uBack; uniform float uShutter; uniform vec2 uLens;
 uniform sampler2D tDeck; uniform vec4 uDeck; uniform float uNight;
+#ifdef LEAN
+uniform sampler2D tVol, tGlow; uniform float uGlowK;
+#endif
 /* Distance along the view, from the depth buffer. */
 float reach(float z){ return uLens.x * uLens.y / max(uLens.y - z * (uLens.y - uLens.x), 0.001); }
 #ifdef SMOOTH
@@ -235,15 +240,49 @@ vec3 look(vec2 uv){
 #else
 #define look(uv) texture2D(tDiffuse, uv).rgb
 #endif
+#ifdef LEAN
+/* Phones do in this one pass what bigger devices do in four: motion blur or smooth edges, the light in the air, the missile menu and the glow. */
+vec3 shot(vec4 menu, float jit){
+  vec3 mid = texture2D(tDiffuse, vUv).rgb; vec3 c = mid; bool still = true;
+  if (uShutter > 0.0 && menu.a < 0.2) {
+    float z = texture2D(tDepth, vUv).x;
+    vec4 was = uBack * vec4(vec3(vUv, z) * 2.0 - 1.0, 1.0);
+    vec2 v = (vUv - (was.xy / max(was.w, 0.001) * 0.5 + 0.5)) * uShutter * smoothstep(60.0, 150.0, reach(z));
+    float len = length(v);
+    if (len > 0.0022 && was.w > 0.0) {
+      still = false; v *= min(1.0, 0.045 / len); float w = 1.0;
+      for (int i = 0; i < ${detail.blurSteps}; i++) {
+        vec2 q = clamp(vUv + v * ((float(i) + jit) / ${detail.blurSteps}.0 - 0.5), 0.001, 0.999);
+        float k = smoothstep(60.0, 150.0, reach(texture2D(tDepth, q).x));
+        c += min(texture2D(tDiffuse, q).rgb, vec3(24.0)) * k; w += k;
+      }
+      c /= w;
+    }
+  }
+  /* What is smeared has no edges left to smooth. */
+  if (still) c = look(vUv);
+  vec2 d = vUv - 0.5; float r2 = dot(d, d);
+  if (r2 > 0.1) { vec2 ca = d * r2 * 0.0055; c.r += texture2D(tDiffuse, vUv - ca).r - mid.r; c.b += texture2D(tDiffuse, vUv + ca).b - mid.b; }
+  c = max(c, vec3(0.0));
+  if (uBoost > 0.02) { for (int i = 1; i <= ${detail.rushSteps}; i++) c += texture2D(tDiffuse, vUv - d * r2 * uBoost * ${(0.15 / detail.rushSteps).toFixed(3)} * float(i)).rgb; c /= ${detail.rushSteps + 1}.0; }
+  vec2 px = 0.6 / vec2(textureSize(tVol, 0));
+  c += (texture2D(tVol, vUv + px * vec2(1.0, 0.5)).rgb + texture2D(tVol, vUv - px * vec2(1.0, 0.5)).rgb) * 0.5;
+  c = c * (1.0 - menu.a) + menu.rgb;
+  return c + texture2D(tGlow, vUv).rgb * uGlowK;
+}
+#endif
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main(){
   vec2 d = vUv - 0.5; float r2 = dot(d, d);
   float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uTime * 60.0, vec2(0.06711056, 0.00583715))));
+  vec2 dk = (vUv - uDeck.xy) / max(uDeck.zw, vec2(1e-4));
+  vec4 menu = uDeck.z > 0.0 && dk.x > 0.0 && dk.y > 0.0 && dk.x < 1.0 && dk.y < 1.0 ? texture2D(tDeck, dk) : vec4(0.0);
+#ifdef LEAN
+  vec3 c = shot(menu, jit);
+#else
   vec3 c = look(vUv);
   /* Motion blur: find where this spot was one frame ago and smear along that path, as an open shutter does.
      Whatever flies along with the camera stays sharp and does not leak into the streaks. */
-  vec2 dk = (vUv - uDeck.xy) / max(uDeck.zw, vec2(1e-4));
-  vec4 menu = uDeck.z > 0.0 && dk.x > 0.0 && dk.y > 0.0 && dk.x < 1.0 && dk.y < 1.0 ? texture2D(tDeck, dk) : vec4(0.0);
   if (uShutter > 0.0 && menu.a < 0.2) {
     float z = texture2D(tDepth, vUv).x;
     vec4 was = uBack * vec4(vec3(vUv, z) * 2.0 - 1.0, 1.0);
@@ -268,6 +307,7 @@ void main(){
   if (uBoost > 0.02) { for (int i = 1; i <= ${detail.rushSteps}; i++) c += texture2D(tDiffuse, vUv - d * r2 * uBoost * ${(0.15 / detail.rushSteps).toFixed(3)} * float(i)).rgb; c /= ${detail.rushSteps + 1}.0; }
   /* The missile menu once more at full sharpness; its glow is already in the picture. */
   c = mix(c, menu.rgb, menu.a * 0.75);
+#endif
   c = aces(c * uExposure);
   /* Film curve: deeper shadows, soft shoulder. */
   c = mix(c, c * c * (3.0 - 2.0 * c), uContrast);
@@ -344,7 +384,7 @@ export class Flight3D {
   private readonly viewInv = new THREE.Matrix4();
   private readonly eyeWas = new THREE.Vector3(0, -1e5, 0);
   private readonly calm = window.matchMedia("(prefers-reduced-motion: reduce)");
-  private readonly bloom: UnrealBloomPass;
+  private readonly bloom: UnrealBloomPass | GlowPass;
   private readonly final: ShaderPass;
   private readonly pmrem: THREE.PMREMGenerator;
   private envTarget: THREE.WebGLRenderTarget | null = null;
@@ -559,6 +599,9 @@ export class Flight3D {
   /** Time per frame when it was last too slow. */
   private cost = 9;
   private trying = false;
+  /** Trees being tried again, and the fewest that were ever too many. */
+  private planting = false;
+  private thin = 0;
   private half = false;
   private hudKey = "";
 
@@ -631,14 +674,16 @@ export class Flight3D {
     this.scene.add(this.cockpit.root);
     this.scene.add(this.debris.mesh, this.vortices.mesh, this.fx.mesh, this.myTracers.mesh, this.foeTracers.mesh, this.boltMesh.mesh, this.rockets, this.carriers, this.loaded, this.beads.mesh, this.novaBall, this.drones.root, this.poster.plate);
 
-    this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: detail.samples, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) }));
+    const color = detail.phone ? smallColor(this.renderer) : { type: THREE.HalfFloatType, format: THREE.RGBAFormat };
+    this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(4, 4, { ...color, samples: detail.samples, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) }));
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.rays = new VolumetricPass(this.camera, this.world.shared);
     this.composer.addPass(this.rays);
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.42, 0.62, 1.1);
+    this.deck = new MissileDeck(this.rockets.geometry, this.carriers.geometry);
+    this.bloom = detail.phone ? new GlowPass(color.type, color.format, { value: this.rays.light }, this.deck.uniforms, 1.1) : new UnrealBloomPass(new THREE.Vector2(4, 4), 0.42, 0.62, 1.1);
     this.composer.addPass(this.bloom);
     this.final = new ShaderPass({
-      defines: detail.samples ? {} : { SMOOTH: 1 },
+      defines: detail.phone ? { SMOOTH: 1, LEAN: 1 } : {},
       uniforms: {
         tDiffuse: { value: null }, uTime: { value: 0 }, uBoost: { value: 0 }, uHurt: { value: 0 }, uGold: { value: 0 }, uSat: { value: 1 }, uContrast: { value: 0.3 }, uExposure: { value: 1 },
         tDepth: { value: null }, uBack: { value: new THREE.Matrix4() }, uShutter: { value: 0 }, uNight: { value: 0 }, uLens: { value: new THREE.Vector2(this.camera.near, this.camera.far) },
@@ -648,9 +693,11 @@ export class Flight3D {
       fragmentShader: FINAL_FRAG,
     });
     this.composer.addPass(this.final);
-    this.deck = new MissileDeck(this.rockets.geometry, this.carriers.geometry);
+    // With one pass left there is nothing to hand over: phones keep to a single picture in memory.
+    this.final.needsSwap = !detail.phone;
     this.rays.lay(this.deck.uniforms);
     Object.assign(this.final.uniforms, this.deck.uniforms);
+    if (this.bloom instanceof GlowPass) Object.assign(this.final.uniforms, { tVol: { value: this.rays.light }, tGlow: { value: this.bloom.texture }, uGlowK: { value: 0.42 * GlowPass.share } });
 
     try {
       const v = Number.parseInt(store.getItem(BEST_KEY) ?? "0", 10);
@@ -666,6 +713,7 @@ export class Flight3D {
     this.world.bakeClouds(this.renderer);
     this.look(0, true);
     this.world.stream(this.home.x, this.home.z, 200);
+    if (detail.phone) this.startPace();
     this.resize();
     this.prewarm();
     this.listen();
@@ -836,9 +884,11 @@ export class Flight3D {
     this.W = Math.max(1, Math.round(box.width));
     this.H = Math.max(1, Math.round(box.height));
     const dpr = window.devicePixelRatio || 1;
-    const full = Math.min(dpr, detail.ratio);
-    const ratio = full * this.scale;
+    const sharp = Math.min(dpr, detail.ratio);
+    const ratio = sharp * this.scale;
     // The canvas keeps its size: giving it a new one in mid-flight would stop the game for a moment.
+    // Before the flight, phones that draw few pixels get a small canvas too, as filling it is work of its own.
+    const full = !detail.phone ? sharp : this.phase === "playing" && !first ? this.renderer.getPixelRatio() : this.scale < 0.6 ? Math.min(dpr, 1) : sharp;
     if (first || this.renderer.getPixelRatio() !== full) {
       this.renderer.setPixelRatio(full);
       this.renderer.setSize(this.W, this.H, false);
@@ -847,7 +897,7 @@ export class Flight3D {
     this.composer.setSize(this.W, this.H);
     // Soft effects need fewer pixels than the picture itself.
     const soft = (target: { setSize(w: number, h: number): void }, share: number): void => target.setSize(this.W * ratio * share, this.H * ratio * share);
-    soft(this.bloom, detail.bloom);
+    if (!detail.phone) soft(this.bloom, detail.bloom);
     soft(this.world.mirror, detail.mirror);
     soft(this.world.vapour, detail.clouds);
     // The start screen always prints at full sharpness; in flight it is left alone.
@@ -1129,6 +1179,9 @@ export class Flight3D {
   /* ---------------------------- Public controls --------------------------- */
 
   public start(): void {
+    // A slow moment last time need not mean a slow phone.
+    this.half = false;
+    if (detail.phone) this.resize();
     // Launched before the picture for the other menus was taken.
     if (this.phase === "menu" && this.poster.stale) this.wallpaper();
     this.sfx.unlock();
@@ -3334,6 +3387,9 @@ export class Flight3D {
     if (this.dead) return;
     this.raf = requestAnimationFrame(this.frame);
     const raw = (now - this.last) / 1000;
+    // A screen with 120 pictures a second would make a phone work twice as hard and get hot. And a phone that
+    // can't hold 60 looks smoother at an even 30 than at a restless 45.
+    if (detail.phone && raw < (this.half ? 0.026 : 0.01)) return;
     this.last = now;
     this.step(clamp(raw, 0, 0.05));
     this.tune(raw);
@@ -3414,9 +3470,11 @@ export class Flight3D {
     this.odd = !this.odd;
     this.tick += 1;
     const phone = detail.phone;
-    if ((phone ? this.tick % (detail.mirrorEvery + this.lean * 2) === 0 : this.odd) || !this.camReady || this.chase) this.world.reflect(this.renderer, this.camera, [this.fx.mesh, this.vortices.mesh, this.debris.mesh, this.cockpit.root, this.poster.plate]);
+    // In the menu and behind a rocket the camera swings more, so the mirror is drawn more often there.
+    const swing = !this.camReady || !!this.chase;
+    if (phone ? this.tick % (swing ? 2 : detail.mirrorEvery + this.lean * 2) === 0 : this.odd || swing) this.world.reflect(this.renderer, this.camera, [this.fx.mesh, this.vortices.mesh, this.debris.mesh, this.cockpit.root, this.poster.plate]);
     this.rays.beams = this.world.beamsNear(this.camera.position, this.rays.beamPos, this.rays.beamDir);
-    this.world.vapour.render(this.renderer, this.camera);
+    this.world.vapour.render(this.renderer, this.camera, phone && this.odd);
     this.rays.clouds = this.world.vapour.picture;
     this.shutter(dt);
     this.deck.render(this.renderer, this.scene.environment, this.input, this.phase === "playing", this.rackPick, this.rackT.map((t, i) => 1 - Math.max(0, t) / RACK[i].reload), this.time, dt, this.calm.matches, phone ? this.tick % detail.deckEvery !== 1 : this.odd);
@@ -3425,6 +3483,7 @@ export class Flight3D {
       u.uExposure.value = this.exposure * clamp(Math.min(gone + 0.15, LAP / this.speed - gone), 0, 1);
       if (this.poster.stale && this.menuT > 0.5) this.wallpaper();
     } else u.uExposure.value = this.exposure;
+    if (phone) this.world.aim(this.camera);
     this.composer.render(dt);
     if (menu) this.g.clearRect(0, 0, this.W, this.H);
     else this.drawOverlay(dt);
@@ -3667,6 +3726,30 @@ export class Flight3D {
     this.resize();
   }
 
+  /** What suited this phone last time is where the next visit starts. */
+  private keepPace(): void {
+    try {
+      store.setItem(PACE_KEY, `${this.scale.toFixed(2)},${this.lean}`);
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
+  private startPace(): void {
+    // Few processor cores or little memory: a small phone, so it starts with a lighter picture.
+    const small = (navigator.hardwareConcurrency || 8) <= 4 || ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 3;
+    let [scale, lean] = small ? [0.6, 1] : [detail.scale, 0];
+    try {
+      const [s, l] = (store.getItem(PACE_KEY) ?? "").split(",").map(Number);
+      if (s >= detail.least && s <= 1 && l >= 0 && l <= 2) [scale, lean] = [s, l];
+    } catch {
+      /* storage unavailable */
+    }
+    this.scale = scale;
+    this.lean = lean;
+    this.world.lush = [1, 0.7, 0.45][lean];
+  }
+
   /**
    * Phones hold a steady rate first and get sharper only when there is room: the picture drops
    * within half a second, then climbs back step by step and remembers a step that was too much.
@@ -3679,13 +3762,15 @@ export class Flight3D {
       this.easy = 0;
       if ((this.slow += raw) < 0.4) return;
       if (this.trying) this.roof = this.scale - 0.02;
+      if (this.planting) this.thin = this.lean + 1;
+      this.planting = false;
       // If fewer pixels didn't help last time, the processor is the slow part: draw fewer things and keep the picture sharp.
       const vain = this.mean > this.cost * 0.93;
       this.cost = this.mean;
       if (vain && this.lean < 2) this.world.lush = [1, 0.7, 0.45][(this.lean += 1)];
       else if (this.scale > (vain ? 0.6 : detail.least + 0.01)) this.scale = Math.max(detail.least, this.scale - (this.mean > beat * 1.7 ? 0.18 : 0.09));
       else if (this.lean < 2) this.world.lush = [1, 0.7, 0.45][(this.lean += 1)];
-      else if (!this.half) {
+      else if (!this.half && this.mean > beat * 1.45) {
         // Even the lightest picture runs at 30: that is the phone's own limit, in power saving for example. So it may look better again.
         this.half = true;
         this.scale = Math.max(this.scale, 0.65);
@@ -3693,12 +3778,20 @@ export class Flight3D {
       }
     } else {
       this.slow = 0;
-      if (this.trying && this.easy > 2.5) this.trying = false;
-      if ((this.easy += raw) < (this.phase === "menu" ? 3 : 7) || this.mean > beat * 1.06 || this.scale >= 1 || this.scale + 0.09 > this.roof) return;
-      this.scale = Math.min(1, this.scale + 0.09);
-      this.trying = true;
+      if (this.easy > 2.5) this.trying = this.planting = false;
+      if ((this.easy += raw) < (this.phase === "menu" ? 3 : 7) || this.mean > beat * 1.06) return;
+      if (this.lean > this.thin && this.scale >= 0.7) {
+        // Sharp enough: the trees that were left out may grow back first.
+        this.world.lush = [1, 0.7, 0.45][(this.lean -= 1)];
+        this.planting = true;
+      } else if (this.scale >= 1 || this.scale + 0.09 > this.roof) return;
+      else {
+        this.scale = Math.min(1, this.scale + 0.09);
+        this.trying = true;
+      }
     }
     this.slow = this.easy = 0;
+    this.keepPace();
     // New sizes take a moment to settle, and that moment says nothing about the speed.
     this.rest = 0.35;
     this.mean = beat;

@@ -1,5 +1,6 @@
 /** Aircraft, monsters and props, all built from code. Aircraft point down -Z. */
 import * as THREE from "three";
+import { detail } from "./detail";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { BOAT, SHIP_COLORS } from "../game/vector";
 import { buildJet, type JetParts } from "./airframes";
@@ -397,7 +398,7 @@ export class Hangar {
     }
     add("stores", p.stores, std("stores", { color: "#d5d9de", roughness: 0.45, metalness: 0.25 }));
     add("pilot", p.pilot, std("pilot", { color: "#cf8d3e", roughness: 0.8 }), false);
-    add("marks", p.marks, this.mat("marks", () => new THREE.MeshStandardMaterial({ map: this.number, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, roughness: 0.6, side: THREE.DoubleSide })), false);
+    add("marks", p.marks, this.mat("marks", () => new THREE.MeshStandardMaterial({ map: this.number, transparent: true, forceSinglePass: detail.phone, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, roughness: 0.6, side: THREE.DoubleSide })), false);
     add("glass", p.glass, this.mat("canopy", () => new THREE.MeshPhysicalMaterial({ color: "#8fc2f2", roughness: 0.03, metalness: 0.2, transparent: true, opacity: 0.26, envMapIntensity: 2.4, clearcoat: 1, depthWrite: false })), false);
     const flames = p.pipes.map((n) => this.flame(root, n.at, n.rx, n.ry, "#5aa8ff"));
     return { root, flames, tips: p.tips, length: p.length };

@@ -7,6 +7,7 @@
 import * as THREE from "three";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import { AIR, AIR_FN } from "./atmosphere";
+import { detail } from "./detail";
 import { hash2 } from "./textures";
 
 const N = 64;
@@ -169,10 +170,19 @@ export class Cloudscape {
     this.layer = new THREE.Mesh(
       new THREE.PlaneGeometry(2, 2),
       new THREE.ShaderMaterial({
-        uniforms: { tColor: { value: null }, tDist: { value: null } }, transparent: true, depthWrite: false,
+        uniforms: { tColor: { value: null }, tDist: { value: null }, uBack: { value: new THREE.Matrix4() } }, transparent: true, depthWrite: false,
         blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
         vertexShader: "varying vec2 vUv; varying vec4 vP; void main(){ vUv = uv; vP = vec4(projectionMatrix[0][0], projectionMatrix[1][1], projectionMatrix[2][2], projectionMatrix[3][2]); gl_Position = vec4(position.xy, 0.0, 1.0); }",
-        fragmentShader: `varying vec2 vUv; varying vec4 vP; uniform sampler2D tColor, tDist;
+        fragmentShader: detail.phone ? `varying vec2 vUv; varying vec4 vP; uniform sampler2D tColor, tDist; uniform mat4 uBack;
+          void main(){
+            /* The clouds are drawn every second frame. In between, each bit is looked up where it was in that picture. */
+            vec2 ndc = vUv * 2.0 - 1.0, q = ndc / vP.xy;
+            float z = -max(texture2D(tDist, vUv).r, 90.0) / sqrt(1.0 + dot(q, q)), deep = (vP.z * z + vP.w) / -z;
+            vec4 was = uBack * vec4(ndc, deep, 1.0); vec2 uv = clamp(was.xy / was.w * 0.5 + 0.5, 0.0, 1.0), px = 0.6 / vec2(textureSize(tColor, 0));
+            vec4 c = (texture2D(tColor, uv + px * vec2(1.0, 0.5)) + texture2D(tColor, uv - px * vec2(1.0, 0.5))) * 0.5; if (c.a < 0.004) discard;
+            gl_FragDepth = clamp(deep * 0.5 + 0.5, 0.0, 1.0);
+            gl_FragColor = c;
+          }` : `varying vec2 vUv; varying vec4 vP; uniform sampler2D tColor, tDist;
           void main(){
             /* Four soft samples hide the steps of the march and the small size of this sheet. */
             vec2 px = 0.75 / vec2(textureSize(tColor, 0));
@@ -194,8 +204,15 @@ export class Cloudscape {
     this.fresh = true;
   }
 
-  public render(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera): void {
+  /** With `rest` the last picture stays for another frame and only follows the camera. */
+  public render(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, rest = false): void {
     const u = this.march.uniforms;
+    const back = (this.layer.material as THREE.ShaderMaterial).uniforms.uBack.value as THREE.Matrix4;
+    if (rest && !this.fresh && this.eye.distanceTo(camera.position) < 60) {
+      back.multiplyMatrices(this.prev, camera.matrixWorld).multiply(camera.projectionMatrixInverse);
+      return;
+    }
+    back.identity();
     const [now, old] = this.frame % 2 ? this.sheets : [this.sheets[1], this.sheets[0]];
     this.frame += 1;
     // After a cut the last picture is worthless.
@@ -203,7 +220,7 @@ export class Cloudscape {
     this.eye.copy(camera.position);
     u.tOld.value = old.textures[0];
     u.tOldDist.value = old.textures[1];
-    u.uKeep.value = this.fresh ? 0 : 0.88;
+    u.uKeep.value = this.fresh ? 0 : detail.phone ? 0.8 : 0.88;
     u.uFrame.value = this.frame % 64;
     (u.uInvP.value as THREE.Matrix4).copy(camera.projectionMatrixInverse);
     (u.uCam.value as THREE.Matrix4).copy(camera.matrixWorld);

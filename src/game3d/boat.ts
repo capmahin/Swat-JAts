@@ -324,7 +324,7 @@ export function buildBoat(trim: readonly [string, string, string, string], color
   gun.position.set(0, 2.98, -5.4);
   add(gun, s.gun, mat("boatGun", () => std({ color: "#3b4149", roughness: 0.36, metalness: 0.85 })));
   extras.add(gun);
-  const glass = add(extras, s.glass, mat("boatGlass", () => new THREE.MeshPhysicalMaterial({ color: "#9cc6ea", roughness: 0.03, metalness: 0.2, transparent: true, opacity: 0.24, envMapIntensity: 2.2, clearcoat: 1, depthWrite: false, side: THREE.DoubleSide })), false);
+  const glass = add(extras, s.glass, mat("boatGlass", () => new THREE.MeshPhysicalMaterial({ color: "#9cc6ea", roughness: 0.03, metalness: 0.2, transparent: true, opacity: 0.24, forceSinglePass: detail.phone, envMapIntensity: 2.2, clearcoat: 1, depthWrite: false, side: THREE.DoubleSide })), false);
   if (glass) glass.renderOrder = 2;
   for (const [g, c] of s.lamps) add(extras, g, mat(`boatLamp${c}`, () => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(7) })), false);
   root.add(extras);

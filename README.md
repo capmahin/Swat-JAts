@@ -57,7 +57,7 @@ Pick **SB-1 Riptide**, the last one in the hangar strip on the start screen.
 
 ### On a phone
 
-Hold the phone sideways. Android phones turn the game by themselves when you start; iPhones show a "Turn your phone sideways" screen (or choose **Play upright**).
+The game is always shown sideways, however you hold the phone: there is no "turn your phone" screen. Held upright, the whole picture is simply turned by a quarter, touch included. (The CrazyGames edition leaves turning to their site.)
 
 - **Left thumb**: put it anywhere on the left side and move it to steer
 - **Fire**: hold it, let go when the ring is full for a power missile
@@ -66,7 +66,9 @@ Hold the phone sideways. Android phones turn the game by themselves when you sta
 - **Scatter**, **Nova**, **Barrage** and **Thunder** have their own buttons; the colored rim closes while they reload
 - **Auto fly** and **Auto shot** take over steering or shooting
 
-Phones draw the same world with lighter settings, and the picture gets a little softer or sharper by itself to stay smooth. These settings are in `src/game3d/detail.ts`. Computers are not affected.
+Phones draw the same world with lighter settings, and the picture gets a little softer or sharper by itself to stay smooth. The game remembers what suited your phone and starts there next time. A phone that can't hold 60 pictures a second gets an even 30 instead of a restless number in between. Computers are not affected.
+
+Where to find it: the settings are in `src/game3d/detail.ts`, the sideways page is the small script at the end of `<head>` in `index.html` with `src/game/sideways.ts`, the cheap glow for phones is `src/game3d/glow.ts`, and `src/game3d/bundle.ts` draws land, roads and houses in a few big batches.
 
 ## If something does not load
 

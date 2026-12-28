@@ -35,6 +35,9 @@ export interface Detail {
   fineNear: number;
   fine: number;
   trees: readonly [number, number];
+  /** Phones: full land and full trees up to here, simpler ones behind. */
+  landNear: number;
+  treeNear: number;
   /** Share of the trees drawn near, in the middle and far away. */
   woods: readonly [number, number, number];
   mirrorFar: number;
@@ -54,17 +57,17 @@ const DESKTOP: Detail = {
   bloom: 0.45, mirror: 0.45, clouds: 0.36, light: 0.4,
   cloudSteps: 48, beamSteps: 9, shaftSteps: 16, blastSteps: 12, blurSteps: 8, rushSteps: 5,
   mirrorEvery: 2, deckEvery: 2, deckRatio: 1.6, shadow: 1024,
-  sea: [172, 168], seaReach: 1, fineNear: 800, fine: 1450, trees: [1300, 2300], woods: [1, 0.6, 0.32], mirrorFar: 1300, built: Infinity, builtMirror: Infinity, rock: [900, 1300],
+  sea: [172, 168], seaReach: 1, fineNear: 800, fine: 1450, trees: [1300, 2300], landNear: Infinity, treeNear: Infinity, woods: [1, 0.6, 0.32], mirrorFar: 1300, built: Infinity, builtMirror: Infinity, rock: [900, 1300],
   drops: 3400, flakes: 2600, build: 0, overlay: 2,
 };
 
 const PHONE: Detail = {
-  phone: true, ratio: 1.4, scale: 0.85, least: 0.42, samples: 0,
-  bloom: 0.36, mirror: 0.34, clouds: 0.32, light: 0.32,
-  cloudSteps: 24, beamSteps: 6, shaftSteps: 11, blastSteps: 8, blurSteps: 5, rushSteps: 3,
-  mirrorEvery: 3, deckEvery: 3, deckRatio: 1.3, shadow: 512,
-  sea: [112, 112], seaReach: 0.62, fineNear: 500, fine: 950, trees: [850, 1700], woods: [1, 0.5, 0.24], mirrorFar: 550, built: 2000, builtMirror: 800, rock: [420, 700],
-  drops: 1900, flakes: 1500, build: 2.5, overlay: 1.5,
+  phone: true, ratio: 1.3, scale: 0.77, least: 0.42, samples: 0,
+  bloom: 0.36, mirror: 0.3, clouds: 0.3, light: 0.28,
+  cloudSteps: 24, beamSteps: 6, shaftSteps: 11, blastSteps: 7, blurSteps: 4, rushSteps: 3,
+  mirrorEvery: 4, deckEvery: 4, deckRatio: 1.3, shadow: 512,
+  sea: [92, 96], seaReach: 0.62, fineNear: 500, fine: 950, trees: [850, 1700], landNear: 1050, treeNear: 700, woods: [1, 0.5, 0.24], mirrorFar: 550, built: 2000, builtMirror: 800, rock: [420, 700],
+  drops: 1900, flakes: 1500, build: 1.6, overlay: 1.5,
 };
 
 /** Phones and tablets are the devices whose main pointer is a finger. */

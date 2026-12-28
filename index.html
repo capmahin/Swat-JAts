@@ -17,15 +17,57 @@
       #cover span { position: absolute; left: 50%; bottom: 3.5%; transform: translateX(-50%) skewX(-8deg); white-space: nowrap; padding: 0.35em 1em; font: 700 clamp(17px, 2vw, 26px) "Saira Variable", system-ui, sans-serif; color: #0a0913; background: #ffd34f; border: 3px solid #0a0913; box-shadow: 5px 5px 0 #0a0913; visibility: hidden; }
       #cover.ready { cursor: pointer; }
       #cover.ready span { visibility: visible; }
+      #cover .by-tap { display: none; }
+      @media (pointer: coarse) { #cover .by-tap { display: block; } #cover .by-key { display: none; } }
       #cover.gone { opacity: 0; pointer-events: none; }
     </style>
+    <script id="sideways">
+      /* Phones always show the game sideways, also on iPhones and with the rotation lock on: the page holds the game in a
+         frame and turns that frame while the phone is upright. src/game/sideways.ts is the other half. */
+      (function () {
+        var query = location.search;
+        if (/[?&]wide(?![\w-])/.test(query) || !window.matchMedia || !matchMedia("(pointer: coarse)").matches) return;
+        /* A page without a body never paints, so it gets one before the rest of it is called off. */
+        document.write("<body>");
+        document.write("<i></i>");
+        window.stop();
+        var root = document.documentElement, body = document.body;
+        var edge = document.createElement("div");
+        var frame = document.createElement("iframe");
+        root.style.cssText = body.style.cssText = "margin:0;height:100%;overflow:hidden;background:#04060d;overscroll-behavior:none;touch-action:none";
+        edge.style.cssText = "position:fixed;visibility:hidden;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)";
+        frame.id = "wide-frame";
+        frame.title = document.title;
+        frame.allow = "autoplay; fullscreen; gamepad";
+        frame.src = location.pathname + query + (query ? "&" : "?") + "wide" + location.hash;
+        frame.style.cssText = "position:fixed;left:0;top:0;border:0;background:#04060d;transform-origin:0 0";
+        function lay() {
+          var w = window.innerWidth, h = window.innerHeight, tall = h > w, s = getComputedStyle(edge);
+          frame.style.width = (tall ? h : w) + "px";
+          frame.style.height = (tall ? w : h) + "px";
+          frame.style.transform = tall ? "translateX(" + w + "px) rotate(90deg)" : "none";
+          /* The notch moves with the turn: the top of the phone becomes the left side of the game. */
+          try {
+            var inner = frame.contentDocument.documentElement.style;
+            inner.setProperty("--safe-l", tall ? s.paddingTop : s.paddingLeft);
+            inner.setProperty("--safe-r", tall ? s.paddingBottom : s.paddingRight);
+            inner.setProperty("--safe-b", tall ? s.paddingLeft : s.paddingBottom);
+          } catch (e) {}
+        }
+        body.append(edge, frame);
+        lay();
+        frame.onload = function () { lay(); frame.contentWindow.focus(); };
+        addEventListener("resize", lay);
+        addEventListener("orientationchange", function () { setTimeout(lay, 300); });
+      })();
+    </script>
   </head>
   <body>
     <!-- Cover art, on screen while the game builds its world. main.tsx and useGame.ts take it from here. -->
     <picture id="cover">
       <source media="(orientation: portrait)" srcset="/cover-tall.webp" />
       <img src="/cover.webp" alt="Swat Jats: three black and red jets with colored missiles and two drones fly out of a golden sunset over the sea, between forested mountains" />
-      <span>Press any key or click to start</span>
+      <span class="by-key">Press any key or click to start</span><span class="by-tap">Tap to start</span>
     </picture>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>

@@ -21,7 +21,8 @@ import {
   WeaponButtons,
 } from "./components/ui";
 import { CockpitPanels } from "./components/cockpit";
-import { goWide, TouchPad, TurnPhone, usePortrait, useTouch } from "./components/touch";
+import { goWide, TouchPad, TurnPhone, usePortrait, useRightDevice, useTouch } from "./components/touch";
+import { page } from "./game/sideways";
 import { CRAZY, TITLE } from "./game/edition";
 import type { Phase } from "./game/types";
 import { useGame } from "./game/useGame";
@@ -75,16 +76,18 @@ export default function App() {
   const status = headerStatus(phase);
   const touch = useTouch();
   const portrait = usePortrait();
+  useRightDevice(phase === "menu");
   const pad = touch && phase === "playing" && Boolean(hud.rack);
-  /** Phones held upright are asked to turn once; whoever wants to play upright may. */
+  /** Only where the page can't turn itself (sideways.ts): phones held upright are asked to turn once; whoever wants to play upright may. */
   const [uprightOk, setUprightOk] = useState(false);
   const [asking, setAsking] = useState(false);
 
   useEffect(() => {
-    const sync = () => setIsFull(Boolean(document.fullscreenElement));
-    document.addEventListener("fullscreenchange", sync);
+    const top = (page() ?? window).document;
+    const sync = () => setIsFull(Boolean(top.fullscreenElement));
+    top.addEventListener("fullscreenchange", sync);
     sync();
-    return () => document.removeEventListener("fullscreenchange", sync);
+    return () => top.removeEventListener("fullscreenchange", sync);
   }, []);
 
   const { pad: setPad, pause, resume } = actions;
@@ -107,10 +110,11 @@ export default function App() {
 
   const toggleFullscreen = () => {
     try {
-      if (document.fullscreenElement) {
-        void document.exitFullscreen?.().catch(() => undefined);
+      const top = (page() ?? window).document;
+      if (top.fullscreenElement) {
+        void top.exitFullscreen?.().catch(() => undefined);
       } else {
-        void document.documentElement.requestFullscreen?.().catch(() => undefined);
+        void top.documentElement.requestFullscreen?.().catch(() => undefined);
       }
     } catch {
       /* fullscreen may be unavailable (e.g. sandboxed iframes) */

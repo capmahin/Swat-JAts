@@ -1,0 +1,39 @@
+# Installed packages: "npm install" brings them back
+node_modules/
+
+# Built game: "npm run build" makes it again
+dist/
+dist-crazygames/
+*.tsbuildinfo
+.vite/
+
+# Old copies of the game, kept on this computer only
+/backup-2d/
+/backup-3d/
+
+# Your own menu song (may be copyrighted)
+menu-song.mp3
+
+# Secrets and personal settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.claude/settings.local.json
+
+# Logs
+*.log
+
+# Windows, macOS and editor files
+*.lnk
+Thumbs.db
+desktop.ini
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# Preview videos for CrazyGames: too big for git
+/crazygames/media/*.mp4

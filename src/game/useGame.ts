@@ -1,0 +1,511 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Flight3D } from "../game3d/engine";
+import { VectorlineGame, type GameCallbacks } from "./engine";
+import { INITIAL_HUD, type HudState, type Phase } from "./types";
+import type { EndingId } from "./story";
+import type { MetaState, PlanPerk, UpgradeKey } from "./types";
+import { CRAZY } from "./edition";
+import { menuMusic } from "./music";
+import { portal, store } from "./portal";
+import { SHIP_COLORS, SHIP_JETS } from "./vector";
+
+const SOUND_KEY = "vectorline.sound.v1";
+const SHIP_KEY = CRAZY ? "jetfang.ship.v1" : "swatjats.ship.v1";
+const STORY_KEY = "vectorline.story.v1";
+const ENDINGS_KEY = "vectorline.endings.v1";
+const CAM_KEY = "vectorline.cam.v1";
+const META_KEY = "vectorline.meta.v1";
+const PLAN_KEY = "vectorline.plan.v1";
+
+const ZERO_META: MetaState = { salvage: 0, lv: { hull: 0, dmg: 0, charge: 0, msl: 0, xp: 0, relic: 0 } };
+
+export interface ShipSelection {
+  jet: number;
+  color: number;
+}
+
+function clampIndex(value: number, length: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(length - 1, Math.max(0, Math.round(value)));
+}
+
+function readSoundPreference(): boolean {
+  try {
+    return store.getItem(SOUND_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+function writeSoundPreference(on: boolean): void {
+  try {
+    store.setItem(SOUND_KEY, on ? "on" : "off");
+  } catch {
+    /* ignore unavailable storage */
+  }
+}
+
+function readPlan(): PlanPerk[] {
+  try {
+    const raw = store.getItem(PLAN_KEY);
+    const list = raw ? (JSON.parse(raw) as unknown) : [];
+    if (!Array.isArray(list)) return [];
+    const valid: PlanPerk[] = ["ironhull", "hotguns", "fastcap", "deepracks", "scavenger", "uplink"];
+    return list.filter((x): x is PlanPerk => typeof x === "string" && valid.includes(x as PlanPerk)).slice(0, 2);
+  } catch {
+    return [];
+  }
+}
+
+function readMeta(): MetaState {
+  try {
+    const raw = store.getItem(META_KEY);
+    if (!raw) return ZERO_META;
+    const parsed = JSON.parse(raw) as Partial<MetaState>;
+    return {
+      salvage: Math.max(0, Math.floor(parsed.salvage ?? 0) || 0),
+      lv: { ...ZERO_META.lv, ...(parsed.lv ?? {}) },
+    };
+  } catch {
+    return ZERO_META;
+  }
+}
+
+function writeMeta(meta: MetaState): void {
+  try {
+    store.setItem(META_KEY, JSON.stringify(meta));
+  } catch {
+    /* ignore unavailable storage */
+  }
+}
+
+export const UPGRADE_DEFS: ReadonlyArray<{
+  key: UpgradeKey;
+  name: string;
+  desc: string;
+  max: number;
+  costs: readonly number[];
+}> = [
+  { key: "hull", name: "Reinforced Hull", desc: "+1 starting hull per level", max: 3, costs: [400, 900, 1800] },
+  { key: "dmg", name: "Overcharged Guns", desc: "+6% all damage per level", max: 3, costs: [500, 1100, 2200] },
+  { key: "charge", name: "Fast Capacitors", desc: "Power missile charges 8% faster per level", max: 2, costs: [600, 1400] },
+  { key: "msl", name: "Rapid Racks", desc: "Missiles reload 8% faster per level", max: 2, costs: [600, 1400] },
+  { key: "xp", name: "Combat Uplink", desc: "+15% pilot XP per level", max: 2, costs: [500, 1200] },
+  { key: "relic", name: "Relic Tuner", desc: "Relics last 25% longer per level", max: 2, costs: [500, 1200] },
+];
+
+function readCamMode(): number {
+  try {
+    const v = Number.parseInt(store.getItem(CAM_KEY) ?? "0", 10);
+    return Number.isFinite(v) ? Math.min(3, Math.max(0, v)) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function readEndings(): string[] {
+  try {
+    const raw = store.getItem(ENDINGS_KEY);
+    const list = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeEndings(list: string[]): void {
+  try {
+    store.setItem(ENDINGS_KEY, JSON.stringify(list));
+  } catch {
+    /* ignore unavailable storage */
+  }
+}
+
+function readStoryProgress(): number {
+  try {
+    const value = Number.parseInt(store.getItem(STORY_KEY) ?? "0", 10);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeStoryProgress(sector: number): void {
+  try {
+    store.setItem(STORY_KEY, String(sector));
+  } catch {
+    /* ignore unavailable storage */
+  }
+}
+
+let lifting = false;
+/** Everything is ready: start the music and lift the cover art. */
+async function liftCover(): Promise<void> {
+  const cover = document.getElementById("cover");
+  if (!cover || lifting) return;
+  lifting = true;
+  // Nothing behind the cover may react yet.
+  const block = (event: Event): void => event.stopPropagation();
+  window.addEventListener("keydown", block, true);
+  if (CRAZY) {
+    // Players there want to be flying after one click, so the music waits for that one.
+    const wake = (): void => {
+      for (const kind of ["pointerup", "keydown"]) window.removeEventListener(kind, wake);
+      menuMusic.wake();
+    };
+    for (const kind of ["pointerup", "keydown"]) window.addEventListener(kind, wake);
+    void menuMusic.ready();
+  } else if (readSoundPreference() && !(await menuMusic.ready())) {
+    // Browsers keep music silent until the first click or key, so the cover asks for one.
+    cover.classList.add("ready");
+    await new Promise<void>((done) => {
+      const go = (event: Event): void => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        window.removeEventListener("keydown", go, true);
+        window.removeEventListener("pointerup", go, true);
+        menuMusic.wake();
+        done();
+      };
+      window.addEventListener("keydown", go, true);
+      window.addEventListener("pointerup", go, true);
+    });
+  }
+  window.removeEventListener("keydown", block, true);
+  menuMusic.wake();
+  portal.loaded();
+  cover.classList.add("gone");
+  window.setTimeout(() => cover.remove(), 600);
+}
+
+function readShipPreference(): ShipSelection {
+  try {
+    const raw = store.getItem(SHIP_KEY);
+    // New pilots start in the SJ-1 Night Claw with the squadron paint.
+    if (!raw) return { jet: 0, color: 0 };
+    const [jet, color] = raw.split(":").map((part) => Number.parseInt(part, 10));
+    return {
+      jet: clampIndex(jet, SHIP_JETS.length),
+      color: clampIndex(color, SHIP_COLORS.length),
+    };
+  } catch {
+    return { jet: 0, color: 0 };
+  }
+}
+
+function writeShipPreference(ship: ShipSelection): void {
+  try {
+    store.setItem(SHIP_KEY, `${ship.jet}:${ship.color}`);
+  } catch {
+    /* ignore unavailable storage */
+  }
+}
+
+type GameEngine = Flight3D | VectorlineGame;
+
+/** The 3D game, or the classic 2D one where 3D can't run or `?classic` is in the address. */
+function createGame(canvas: HTMLCanvasElement, callbacks: GameCallbacks, sound: boolean): GameEngine {
+  if (!new URLSearchParams(window.location.search).has("classic")) {
+    try {
+      return new Flight3D(canvas, callbacks, sound);
+    } catch (error) {
+      console.warn("3D is unavailable, starting the classic game instead.", error);
+    }
+  }
+  return new VectorlineGame(canvas, callbacks, sound);
+}
+
+export interface GameActions {
+  /** Turns the menu jet by a drag distance in pixels. */
+  turnJet: (dx: number, dy: number) => void;
+  /** 1 boosts, -1 brakes, 0 returns to cruise speed. */
+  throttle: (v: number) => void;
+  /** Missile menu: choose one by its place in RACK, and launch the chosen one. */
+  pickMissile: (i: number) => void;
+  fireMissile: () => void;
+  start: () => void;
+  pause: () => void;
+  resume: () => void;
+  toMenu: () => void;
+  scatter: () => void;
+  nova: () => void;
+  barrage: () => void;
+  thunder: () => void;
+  chooseEnding: (choice: EndingId) => void;
+  /** Brings in the next weather. */
+  weather: () => void;
+  /** Cockpit switches, and the round gun button that works while it is held. */
+  autoPilot: () => void;
+  autoShot: () => void;
+  nightVision: () => void;
+  droneOrder: () => void;
+  gun: (on: boolean) => void;
+}
+
+export interface GameController {
+  canvasRef: RefObject<HTMLCanvasElement | null>;
+  hud: HudState;
+  phase: Phase;
+  soundOn: boolean;
+  /** Silenced by CrazyGames, whatever the sound button says. */
+  quiet: boolean;
+  /** A break before the next flight, maybe with an ad. */
+  resting: boolean;
+  /** Flies again after a lost flight. */
+  retry: () => void;
+  ship: ShipSelection;
+  /** Top-view pictures of every jet; empty in the classic game. */
+  pictures: string[];
+  /** Highest sector reached across runs (unlocks the story log entries). */
+  storyMax: number;
+  /** Ending choice currently on offer (Cantor-01 defeated), if any. */
+  endingInfo: { buoys: number; secret: boolean } | null;
+  /** Ending ids the player has witnessed across runs. */
+  endings: string[];
+  /** Camera view: 0 cinematic · 1 wide · 2 chase. */
+  camMode: number;
+  cycleCam: () => void;
+  /** Persistent salvage + hangar upgrade levels. */
+  meta: MetaState;
+  buyUpgrade: (key: UpgradeKey) => void;
+  /** Active sortie-plan perks (max two) + toggler. */
+  plan: PlanPerk[];
+  togglePlan: (perk: PlanPerk) => void;
+  actions: GameActions;
+  toggleSound: () => void;
+  setJet: (jet: number) => void;
+  setColor: (color: number) => void;
+}
+
+export function useGame(): GameController {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+  const [hud, setHud] = useState<HudState>(INITIAL_HUD);
+  const [phase, setPhase] = useState<Phase>("menu");
+  const [pictures, setPictures] = useState<string[]>([]);
+  const [soundOn, setSoundOn] = useState<boolean>(readSoundPreference);
+  const [ship, setShip] = useState<ShipSelection>(readShipPreference);
+  const [storyMax, setStoryMax] = useState<number>(readStoryProgress);
+  const [endingInfo, setEndingInfo] = useState<{ buoys: number; secret: boolean } | null>(null);
+  const [camMode, setCamModeState] = useState<number>(readCamMode);
+  const camRef = useRef(camMode);
+  const [meta, setMeta] = useState<MetaState>(readMeta);
+  const metaRef = useRef(meta);
+  const [plan, setPlan] = useState<PlanPerk[]>(readPlan);
+  const planRef = useRef(plan);
+  const [endings, setEndings] = useState<string[]>(readEndings);
+  /** Silenced from outside: by CrazyGames, or while an ad plays. */
+  const [quiet, setQuiet] = useState(false);
+  /** Waiting for an ad before the next flight. */
+  const [resting, setResting] = useState(false);
+  const audible = soundOn && !quiet;
+  const soundRef = useRef(soundOn);
+  const shipRef = useRef(ship);
+  const storyRef = useRef(storyMax);
+
+  /** After a lost flight comes a break, where CrazyGames may show an ad. */
+  const retry = useCallback(() => {
+    setResting(true);
+    portal.rest(
+      () => {
+        setResting(false);
+        engineRef.current?.start();
+      },
+      () => engineRef.current?.pause(),
+    );
+  }, []);
+  const retryRef = useRef(retry);
+
+  useEffect(() => portal.listen(setQuiet), []);
+  useEffect(() => portal.play(phase === "playing"), [phase]);
+  const bosses = useRef(0);
+  useEffect(() => {
+    if (hud.bossKills > bosses.current) portal.cheer();
+    bosses.current = hud.bossKills;
+  }, [hud.bossKills]);
+
+  const handleStory = useCallback((sector: number) => {
+    if (!Number.isFinite(sector) || sector <= storyRef.current) return;
+    storyRef.current = sector;
+    writeStoryProgress(sector);
+    setStoryMax(sector);
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const game = createGame(
+      canvas,
+      {
+        onHud: setHud,
+        onPhase: setPhase,
+        onStory: handleStory,
+        onRetry: CRAZY ? () => retryRef.current() : undefined,
+        onEnding: (info) => setEndingInfo(info),
+        onCam: (mode) => {
+          camRef.current = mode;
+          setCamModeState(mode);
+          try {
+            store.setItem(CAM_KEY, String(mode));
+          } catch {
+            /* ignore unavailable storage */
+          }
+        },
+        onSalvage: (amount) => {
+          if (amount <= 0) return;
+          setMeta((prev) => {
+            const next = { ...prev, salvage: prev.salvage + amount };
+            metaRef.current = next;
+            writeMeta(next);
+            return next;
+          });
+        },
+        onEndingChoice: (id) => {
+          setEndings((prev) => {
+            if (prev.includes(id)) return prev;
+            const next = [...prev, id];
+            writeEndings(next);
+            return next;
+          });
+          setEndingInfo(null);
+        },
+      },
+      soundRef.current,
+    );
+    game.setShip(shipRef.current.jet, shipRef.current.color);
+    game.setCamMode(camRef.current);
+    game.setMeta(metaRef.current);
+    game.setPlan(planRef.current);
+    engineRef.current = game;
+    return () => {
+      engineRef.current = null;
+      game.destroy();
+    };
+  }, [handleStory]);
+
+  useEffect(() => {
+    engineRef.current?.setSoundEnabled(audible);
+  }, [audible]);
+
+  // The theme plays on the start screen only, and rests while the window is hidden.
+  useEffect(() => {
+    const update = (): void => {
+      const on = audible && phase === "menu" && !document.hidden;
+      menuMusic.set(on);
+      if (on && !document.getElementById("cover")) void menuMusic.ready().then(() => menuMusic.wake());
+    };
+    update();
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, [audible, phase]);
+
+  // Push hangar changes to the running game and remember the pick.
+  useEffect(() => {
+    shipRef.current = ship;
+    engineRef.current?.setShip(ship.jet, ship.color);
+    writeShipPreference(ship);
+  }, [ship]);
+
+  // Hangar pictures come from the real 3D models, in the chosen paint.
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      const game = engineRef.current;
+      if (game instanceof Flight3D) setPictures(SHIP_JETS.map((_, i) => game.picture(i, ship.color)));
+      void liftCover();
+    }, 60);
+    return () => window.clearTimeout(id);
+  }, [ship.color]);
+
+  const actions = useMemo<GameActions>(() => {
+    const flight = (run: (game: Flight3D) => void): void => {
+      if (engineRef.current instanceof Flight3D) run(engineRef.current);
+    };
+    return {
+      weather: () => flight((game) => game.nextWeather()),
+      autoPilot: () => flight((game) => game.toggleAuto("fly")),
+      autoShot: () => flight((game) => game.toggleAuto("shot")),
+      nightVision: () => flight((game) => game.toggleNight()),
+      droneOrder: () => flight((game) => game.nextDroneOrder()),
+      gun: (on: boolean) => flight((game) => game.holdGun(on)),
+      turnJet: (dx: number, dy: number) => flight((game) => game.turnShowcase(dx, dy)),
+      throttle: (v: number) => flight((game) => game.setThrottle(v)),
+      pickMissile: (i: number) => flight((game) => game.pickMissile(i)),
+      fireMissile: () => flight((game) => game.fireMissile()),
+      start: () => engineRef.current?.start(),
+      pause: () => engineRef.current?.pause(),
+      resume: () => engineRef.current?.resume(),
+      toMenu: () => engineRef.current?.toMenu(),
+      scatter: () => engineRef.current?.triggerScatter(),
+      nova: () => engineRef.current?.triggerNova(),
+      barrage: () => engineRef.current?.triggerBarrage(),
+      thunder: () => engineRef.current?.triggerThunder(),
+      chooseEnding: (choice: EndingId) => engineRef.current?.chooseEnding(choice),
+    };
+  }, []);
+
+  const toggleSound = useCallback(() => {
+    const next = !soundOn;
+    setSoundOn(next);
+    writeSoundPreference(next);
+    soundRef.current = next;
+    engineRef.current?.setSoundEnabled(next && !quiet);
+    if (next) engineRef.current?.unlockAudio();
+  }, [soundOn, quiet]);
+
+  const cycleCam = useCallback(() => {
+    setCamModeState((prev) => {
+      const next = (prev + 1) % 4;
+      camRef.current = next;
+      engineRef.current?.setCamMode(next);
+      try {
+        store.setItem(CAM_KEY, String(next));
+      } catch {
+        /* ignore unavailable storage */
+      }
+      return next;
+    });
+  }, []);
+
+  const buyUpgrade = useCallback((key: UpgradeKey) => {
+    setMeta((prev) => {
+      const def = UPGRADE_DEFS.find((d) => d.key === key);
+      if (!def) return prev;
+      const level = prev.lv[key] ?? 0;
+      if (level >= def.max) return prev;
+      const cost = def.costs[level] ?? 0;
+      if (prev.salvage < cost) return prev;
+      const next: MetaState = {
+        salvage: prev.salvage - cost,
+        lv: { ...prev.lv, [key]: level + 1 },
+      };
+      metaRef.current = next;
+      writeMeta(next);
+      engineRef.current?.setMeta(next);
+      return next;
+    });
+  }, []);
+
+  const togglePlan = useCallback((perk: PlanPerk) => {
+    setPlan((prev) => {
+      const next = prev.includes(perk) ? prev.filter((x) => x !== perk) : prev.length >= 2 ? prev : [...prev, perk];
+      planRef.current = next;
+      engineRef.current?.setPlan(next);
+      try {
+        store.setItem(PLAN_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore unavailable storage */
+      }
+      return next;
+    });
+  }, []);
+
+  const setJet = useCallback((jet: number) => {
+    setShip((prev) => ({ ...prev, jet: clampIndex(jet, SHIP_JETS.length) }));
+  }, []);
+
+  const setColor = useCallback((color: number) => {
+    setShip((prev) => ({ ...prev, color: clampIndex(color, SHIP_COLORS.length) }));
+  }, []);
+
+  return { canvasRef, pictures, hud, phase, soundOn, quiet, resting, retry, ship, storyMax, endingInfo, endings, camMode, cycleCam, meta, buyUpgrade, plan, togglePlan, actions, toggleSound, setJet, setColor };
+}

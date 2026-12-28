@@ -1,0 +1,186 @@
+/**
+ * Volumetric light. Lighthouse beams are marched through noisy mist against the
+ * real scene depth, so hills and jets cut into them, and the sun throws shafts past
+ * whatever blocks it.
+ */
+import * as THREE from "three";
+import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass.js";
+
+export const MAX_BEAMS = 6;
+
+const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+const RAY = `
+varying vec2 vUv; uniform sampler2D tDepth; uniform mat4 uInvProj, uCam; uniform vec3 uSun;
+vec4 ray(vec2 uv, out float z){
+  z = texture2D(tDepth, uv).x;
+  vec4 v = uInvProj * vec4(uv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
+  vec3 p = v.xyz / v.w; float d = length(p);
+  return vec4(normalize(mat3(uCam) * p), d);
+}`;
+
+export class VolumetricPass extends Pass {
+  private readonly half = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
+  private readonly march: THREE.ShaderMaterial;
+  private readonly mix: THREE.ShaderMaterial;
+  private readonly quad: FullScreenQuad;
+  private readonly s = new THREE.Vector4();
+  public readonly beamPos = Array.from({ length: MAX_BEAMS }, () => new THREE.Vector3());
+  public readonly beamDir = Array.from({ length: MAX_BEAMS }, () => new THREE.Vector3(0, 0, -1));
+  public beams = 0;
+  /** This frame's clouds: they hide the sun from the shafts. */
+  public clouds: THREE.Texture | null = null;
+  private readonly blastAt = new THREE.Vector3();
+  private blastK = 0;
+  /** How far away everything in the last picture is. */
+  public depth: THREE.Texture | null = null;
+
+  constructor(
+    private readonly camera: THREE.PerspectiveCamera,
+    shared: Record<string, THREE.IUniform>,
+  ) {
+    super();
+    const common = {
+      tDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Matrix4() },
+      uSun: shared.uSun, uGlow: shared.uGlow, uHorizon: shared.uHorizon, uNoise: shared.uNoise, uTime: shared.uTime, uLamps: shared.uLamps, uFog: shared.uFog, uLight: shared.uLight,
+    };
+    this.march = new THREE.ShaderMaterial({
+      depthTest: false, depthWrite: false, vertexShader: VERT,
+      uniforms: { ...common, uP: { value: this.beamPos }, uD: { value: this.beamDir }, uN: { value: 0 }, uSunUv: { value: new THREE.Vector3() }, tCloud: { value: null }, uBlast: { value: new THREE.Vector4() }, uBlastC: { value: new THREE.Color() }, uAspect: { value: 1 } },
+      fragmentShader: `${RAY}
+        uniform sampler2D uNoise, tCloud; uniform vec4 uBlast; uniform vec3 uBlastC; uniform float uAspect; uniform float uTime, uLamps, uFog; uniform vec3 uP[${MAX_BEAMS}], uD[${MAX_BEAMS}], uSunUv, uGlow, uLight; uniform int uN;
+        void main(){
+          float z; vec4 r = ray(vUv, z); vec3 ro = uCam[3].xyz, rd = r.xyz;
+          float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+          float sum = 0.0;
+          for (int i = 0; i < ${MAX_BEAMS}; i++) {
+            if (i >= uN) break;
+            /* March only the stretch of the ray that passes near the beam's axis. */
+            vec3 w = ro - uP[i], D = uD[i];
+            float b = dot(rd, D), k = max(1.0 - b * b, 0.0004), d = dot(rd, w), e = dot(D, w);
+            float tc = (b * e - d) / k, sc = clamp((e - b * d) / k, 0.0, 1500.0);
+            float R = 3.0 + sc * 0.055;
+            float gap = length(w + rd * tc - D * sc);
+            if (gap > R * 7.0 + 60.0) continue;
+            float span = min(1500.0, 3.2 * R / sqrt(k));
+            float a0 = max(tc - span, 0.0), a1 = min(tc + span, r.w);
+            if (a1 <= a0) continue;
+            float dt = (a1 - a0) / 9.0, acc = 0.0;
+            for (int j = 0; j < 9; j++) {
+              vec3 q = w + rd * (a0 + (float(j) + jit) * dt);
+              float s = dot(q, D); if (s < 0.0) continue;
+              float rr = 2.6 + s * 0.05, rad = length(q - D * s) / rr;
+              vec3 wp = q + uP[i];
+              float mist = 0.35 + 1.3 * texture2D(uNoise, wp.xz / 330.0 + vec2(wp.y / 210.0, uTime * 0.012)).b * texture2D(uNoise, wp.zx / 97.0 + uTime * 0.02).b * 2.0;
+              acc += exp(-rad * rad * 2.2) * mist * exp(-s / 520.0) / rr;
+            }
+            /* Mist scatters light forwards: a beam swinging at you flares. */
+            float toward = max(-b, 0.0);
+            sum += acc * dt * (0.13 + 0.5 * pow(toward, 10.0));
+          }
+          vec3 c = vec3(1.0, 0.8, 0.5) * min(sum * 0.62, 5.0) * uLamps;
+          /* Sun shafts: walk towards the sun and count open sky. */
+          if (uSunUv.z > 0.0) {
+            vec2 st = (uSunUv.xy - vUv) / 16.0; vec2 p = vUv + st * jit; float open = 0.0, wgt = 1.0, tot = 0.0;
+            for (int i = 0; i < 16; i++) {
+              vec2 q = clamp(p, 0.001, 0.999);
+              open += step(0.99999, texture2D(tDepth, q).x) * (1.0 - 0.94 * texture2D(tCloud, q).a) * wgt; tot += wgt; wgt *= 0.93; p += st;
+            }
+            open /= tot;
+            float s = max(dot(rd, uSun), 0.0);
+            c += (uGlow * 0.6 + uLight * 0.08) * open * (pow(s, 6.0) * 0.045 + pow(s, 22.0) * 0.1 + pow(s, 90.0) * 0.17) * uSunUv.z;
+          }
+          /* A blast lights the smoke and air around it: rays fan out past everything standing in front. */
+          if (uBlast.w > 0.01) {
+            vec2 to = uBlast.xy - vUv; vec2 st = to / 12.0; vec2 p = vUv + st * jit; float open = 0.0;
+            for (int i = 0; i < 12; i++) { open += step(uBlast.z, texture2D(tDepth, clamp(p, 0.001, 0.999)).x); p += st; }
+            to.x *= uAspect; float d = length(to), a = atan(to.y, to.x) / 6.28318;
+            float fan = textureLod(uNoise, vec2(a * 3.0, uBlast.w * 0.05), 1.0).b * 0.6 + textureLod(uNoise, vec2(a * 9.0, 0.4), 1.0).a * 0.4;
+            c += uBlastC * (open / 12.0) * uBlast.w * (exp(-d * 9.0) * 0.5 + exp(-d * 3.6) * smoothstep(0.42, 0.72, fan) * 0.75);
+          }
+          gl_FragColor = vec4(min(max(c, vec3(0.0)), vec3(30.0)), 1.0);
+        }`,
+    });
+    this.mix = new THREE.ShaderMaterial({
+      depthTest: false, depthWrite: false, vertexShader: VERT,
+      uniforms: { ...common, tDiffuse: { value: null }, tVol: { value: this.half.texture }, uPx: { value: new THREE.Vector2() }, tDeck: { value: null }, uDeck: { value: new THREE.Vector4() } },
+      fragmentShader: `${RAY}
+        uniform sampler2D tDiffuse, tVol, uNoise; uniform vec2 uPx; uniform vec3 uHorizon, uGlow; uniform float uFog, uTime; uniform sampler2D tDeck; uniform vec4 uDeck;
+        void main(){
+          vec3 c = texture2D(tDiffuse, vUv).rgb; float z;
+          /* One broken pixel would spread through the bloom as a black box. */
+          c = min(max(c, vec3(0.0)), vec3(400.0)); vec4 r = ray(vUv, z);
+          vec3 v = vec3(0.0);
+          for (int i = 0; i < 4; i++) v += texture2D(tVol, vUv + vec2(i < 2 ? -0.75 : 0.75, (i == 0 || i == 2) ? -0.75 : 0.75) * uPx).rgb;
+          c = min(max(c + v * 0.25, vec3(0.0)), vec3(400.0));
+          /* The missile menu is laid over the air but under the bloom, so its flames glow like the real ones. */
+          vec2 k = (vUv - uDeck.xy) / max(uDeck.zw, vec2(1e-4));
+          if (uDeck.z > 0.0 && k.x > 0.0 && k.y > 0.0 && k.x < 1.0 && k.y < 1.0) { vec4 m = texture2D(tDeck, k); c = m.rgb + c * (1.0 - m.a); }
+          gl_FragColor = vec4(c, 1.0);
+        }`,
+    });
+    this.quad = new FullScreenQuad(this.march);
+  }
+
+  /** Shows the missile menu's picture. */
+  public lay(u: { tDeck: THREE.IUniform; uDeck: THREE.IUniform }): void {
+    Object.assign(this.mix.uniforms, u);
+  }
+
+  /** Lights up the air around an explosion for a moment. */
+  public flash(at: THREE.Vector3, color: THREE.ColorRepresentation, power: number): void {
+    if (power < this.blastK) return;
+    this.blastAt.copy(at);
+    this.blastK = power;
+    (this.march.uniforms.uBlastC.value as THREE.Color).set(color);
+  }
+
+  public override setSize(w: number, h: number): void {
+    this.half.setSize(Math.max(2, Math.round(w * 0.4)), Math.max(2, Math.round(h * 0.4)));
+    (this.mix.uniforms.uPx.value as THREE.Vector2).set(2.5 / w, 2.5 / h);
+  }
+
+  public override render(renderer: THREE.WebGLRenderer, write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget, dt = 1 / 60): void {
+    const cam = this.camera;
+    this.depth = read.depthTexture;
+    const sun = this.march.uniforms.uSun.value as THREE.Vector3;
+    for (const m of [this.march, this.mix]) {
+      m.uniforms.tDepth.value = read.depthTexture;
+      (m.uniforms.uInvProj.value as THREE.Matrix4).copy(cam.projectionMatrixInverse);
+      (m.uniforms.uCam.value as THREE.Matrix4).copy(cam.matrixWorld);
+    }
+    this.march.uniforms.uN.value = this.beams;
+    this.s.set(sun.x, sun.y, sun.z, 0).applyMatrix4(cam.matrixWorldInverse).applyMatrix4(cam.projectionMatrix);
+    (this.march.uniforms.uSunUv.value as THREE.Vector3).set(
+      // Near the edge of view the sun's screen position runs off to infinity, so it is held and faded.
+      Math.max(-3, Math.min(4, (this.s.x / Math.max(this.s.w, 0.02)) * 0.5 + 0.5)),
+      Math.max(-3, Math.min(4, (this.s.y / Math.max(this.s.w, 0.02)) * 0.5 + 0.5)),
+      Math.max(0, Math.min(1, this.s.w * 4 - 0.1)),
+    );
+    this.blastK = this.blastK > 0.01 ? this.blastK * Math.exp(-dt * 3.4) : 0;
+    this.s.set(this.blastAt.x, this.blastAt.y, this.blastAt.z, 1).applyMatrix4(cam.matrixWorldInverse).applyMatrix4(cam.projectionMatrix);
+    const w = this.s.w;
+    const far = Math.max(w, 1);
+    const [bx, by] = [(this.s.x / far) * 0.5 + 0.5, (this.s.y / far) * 0.5 + 0.5];
+    const seen = w > 1 && Math.abs(bx - 0.5) < 1.2 && Math.abs(by - 0.5) < 1.2;
+    // Smaller with distance, and the depth is taken a little in front so the wreck doesn't hide its own light.
+    const near = Math.max(1, w - 30);
+    const [n0, f0] = [cam.near, cam.far];
+    (this.march.uniforms.uBlast.value as THREE.Vector4).set(bx, by, (f0 / (f0 - n0)) * (1 - n0 / near), seen ? this.blastK * Math.min(1, 420 / far) : 0);
+    this.march.uniforms.uAspect.value = cam.aspect;
+    this.march.uniforms.tCloud.value = this.clouds;
+    this.quad.material = this.march;
+    renderer.setRenderTarget(this.half);
+    this.quad.render(renderer);
+    this.quad.material = this.mix;
+    this.mix.uniforms.tDiffuse.value = read.texture;
+    renderer.setRenderTarget(this.renderToScreen ? null : write);
+    this.quad.render(renderer);
+  }
+
+  public override dispose(): void {
+    this.half.dispose();
+    this.march.dispose();
+    this.mix.dispose();
+    this.quad.dispose();
+  }
+}

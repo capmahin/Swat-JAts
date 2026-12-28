@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SWAT JATS — launch</title>
+    <link rel="icon" type="image/png" href="icon-192.png" />
+    <style>
+      html, body { height: 100%; margin: 0; }
+      body {
+        display: grid;
+        place-items: center;
+        background: radial-gradient(120% 120% at 20% 0%, #16305a 0%, #071021 55%, #02040b 100%);
+        color: #eaf3ff;
+        font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+        text-align: center;
+      }
+      main { display: grid; gap: 1rem; justify-items: center; padding: 1.5rem; }
+      img { width: 148px; height: 148px; border-radius: 30px; box-shadow: 0 26px 60px -24px rgba(100, 200, 255, 0.65), 0 0 0 1px rgba(150, 220, 255, 0.25); }
+      h1 { margin: 0; font-size: 1.7rem; letter-spacing: 0.2em; font-weight: 800; }
+      p { margin: 0; max-width: 34ch; line-height: 1.6; color: rgba(226, 240, 255, 0.6); font-size: 0.92rem; }
+      a.btn {
+        display: inline-block; margin-top: 0.4rem; padding: 0.9rem 1.7rem; border-radius: 999px;
+        background: linear-gradient(180deg, #f0ffa8, #c9f24a 55%, #8fd02a);
+        color: #04121a; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase;
+        text-decoration: none; box-shadow: 0 12px 30px -10px rgba(200, 255, 90, 0.7);
+      }
+      small { color: rgba(226, 240, 255, 0.4); letter-spacing: 0.08em; }
+    </style>
+    <script>
+      location.replace("./index.html" + location.search + location.hash);
+    </script>
+  </head>
+  <body>
+    <main>
+      <img src="icon-192.png" alt="" />
+      <h1>SWAT JATS</h1>
+      <p id="opening">Opening the launch deck…</p>
+      <noscript>
+        <p>
+          The game needs JavaScript. If your browser blocks local files, start a small web server in
+          this folder (<code>python3 -m http.server 4317</code> or <code>npx serve .</code>) and open
+          <code>http://127.0.0.1:4317/index.html</code>.
+        </p>
+      </noscript>
+      <a class="btn" href="./index.html">Launch mission</a>
+      <small>Or open <code>index.html</code> directly in your browser.</small>
+    </main>
+  </body>
+</html>

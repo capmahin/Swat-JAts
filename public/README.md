@@ -1,0 +1,74 @@
+# SWAT JATS — launch
+
+**Click `play.html` (or just open `index.html`) to start the game** (or double-click `index.html`). Both open the game immediately in your browser.
+
+## Inside this folder
+
+| File | What it is |
+| --- | --- |
+| `play.html` | **Click-to-play launcher** with the game icon; forwards straight to `index.html`. |
+| `index.html` | The whole game — one self-contained file (scripts, styles and fonts are inlined). |
+| `icon.ico`, `swat-jats.ico`, `icon-*.png` | The SWAT JATS game icon (used by the tab, the launcher and install prompts). |
+| `manifest.webmanifest` | Lets you install the game like an app (Address bar → Install / Create shortcut). |
+| `launch.sh` · `launch.cmd` | Optional one-click scripts: `launch.sh` (Linux/macOS) serves the folder on a tiny local server (auto-stops after 2 h) and opens the game; `launch.cmd` (Windows) does the same, or opens `index.html` directly if Node is missing. |
+
+## Full-window playfield
+
+The game fills your whole browser window in whatever orientation it is in — portrait on phones,
+wide landscape on desktops and tablets — and the enemy waves, boss arenas and ship scale adapt to fit.
+Press the **Fullscreen** button (top-right, next to the mission log) or F11 for distraction-free play.
+The mission log (book icon) now holds the story, the field guide, the M/N/B specials and the full control list.
+
+## Sound
+
+Fully synthesized in your browser — no audio files. The menu plays "Night Claw", an original rock theme written for this game (`music.ts`). To hear your own song there, put a file named `menu-song.mp3` next to `index.html`. Real layered missile launches (lock-on tone, ignition pop and crackle, motor roar, Doppler whoosh), positional explosions, jet flybys, rolling thunder, monster roars, boss klaxons, a low-hull alarm and a quiet engine/wind hum that follows your speed. The speaker button (top right) mutes everything; your choice is remembered.
+
+## How to play
+
+- Fly with the **mouse**: the jet turns toward the cursor and the guns aim there. **Right-click** an enemy to lock it, use the **wheel** for speed
+- Or fly with **WASD** / **arrow keys**. W climbs, S dives (touch: drag a finger)
+- **Nitro**: hold **Shift**. Fire bursts from the engines for about 4.5 seconds, then the tank refills by itself in about 6. **X** brakes
+- **Cockpit**: press **C** to sit in the pilot's seat, **C** again to go back outside. The dials and screens are live, and every button on the side panels works
+  - **T** auto pilot (steer yourself at any time to take over) · **Y** auto shot · **H** night vision · round **Gun** button (hold) and red **Missile** button
+- **Weather**: night storm, moonlight, thunder, golden evening, snowfall, blood sunset and clear sky take turns about once a minute. Press **J** or the cloud button for the next one
+- **Missile menu** (bottom of the screen): press **1** to **5** or click to choose, then **F** or the **middle mouse button** to fire
+  - **1 Hunter** fast, one target · **2 Swarm** eight small missiles · **3 Cluster** splits into many blasts · **4 Shock** lightning jumps to jets nearby · **5 Inferno** slow, with a huge fireball
+  - Each missile has its own color: yellow, violet, green, blue, orange-red. The cards show the real 3D missiles, and the chosen one hangs under your wings
+  - The camera follows the missile and shows the hit. Your jet flies itself and can't be hurt meanwhile. **F** or a click goes back to the jet, **G** turns this camera off or on
+- Homing missiles: keep a target near the crosshair until LOCK, they launch by themselves
+- Drone orders (formation, hunt, guard): **Q**
+- Classic 2D version: add `?classic` to the address
+- Fire: hold the **left mouse button** or **Space** (touch: hold). Keep holding until the ring is full, then release for a **power missile**: one hit destroys any jet, and bosses lose a big piece
+- **M** scatter cannon · **N** nova pulse · **B** rocket barrage · **V** thunderstrike (orbital lightning) — or tap the weapon buttons on screen
+- **Support drones**: every level-up launches one, up to three. They fly in formation, hunt ahead of you or shoot down incoming fire, whichever you order. From Sector 02 you always have at least one
+- **P** / **Esc** pause · **Enter** start or retry · book icon opens the mission log
+
+Each sector is a wave of hostile jets (Hornets, Lances, Widows, Splinters, Bastions, plus the Choir's own Wasp and Marauder jets) with bats and sea serpents among them, followed by a monster boss: Brinespine, Gloommaw and others rise from the sea, Nightfang hunts in the clouds, Grimhowl and Rotjaw leap from mountain to mountain, and the Horned Titan wades in from the deep. Cantor-01 waits in sector 10. Every boss you defeat ranks you up and drops salvage (PWR, MSL, LAS, FIX, SHD). Eight airframes are in the hangar — SJ-1 Night Claw, KF-3 Kestrel, F-22 Raptor, F-16 Viper, J-10 Dragon, NX-7 Batwing, Su-27 Flanker and Rafale — each with its own speed, laser style and strengths, plus six liveries (including Onyx).
+
+## If something does not load
+
+Any modern browser can open `index.html` straight from disk. If your browser blocks local files, start a local server in this folder instead:
+
+```
+python3 -m http.server 4317      # then open http://127.0.0.1:4317/
+npx serve .                      # or any static server
+```
+
+On desktop you can also install the game as an app: open it, then use the browser's **Install app / Create shortcut** option — it uses the SWAT JATS icon.
+
+## How the 3D world is made
+
+Everything is generated in code when the game starts; no image or model files are loaded.
+
+- **Procedural instancing**: forests, boulders, houses, fuel tanks, guard rails, street lamps, bridge pillars and traffic are drawn as instances placed by the island's own noise (`world.ts`, `roads.ts`).
+- **PBR surfaces**: rock, grass, sand, asphalt, brick and rusted steel each have color, normal, roughness and metalness maps (`surfaces.ts`). Jet skins have scratches, chipped paint and grime; Choir jets add rust (`textures.ts`).
+- **Planar reflection**: the scene is drawn again from below the waterline and mirrored in the sea and on wet roads (`mirror.ts`).
+- **Volumetric light**: lighthouse beams and sun shafts are marched through mist against the scene depth (`volumetric.ts`).
+- **Menu, cover and icon**: the start screen is a flight through the game's own world, with another weather each time round, and with its fractal mountains, trees, sea, volumetric clouds, god rays, smoke particles and wingtip vortices. `poster.ts` places the title, the five missiles and two drones around the chosen jet and takes a picture of the same world as wallpaper for the other menus. The lettering is drawn from code (`logo.ts`). `tools/cover-art.ts` photographs `cover.webp` and `cover-tall.webp` in the game itself, and `tools/cover.ts` draws the icon.
+- **Terrain**: ridged fractal mountains, worn by a simulated erosion pass, with bare rock on the cliffs (`terrain.ts`).
+- **Sea, air and clouds**: a wave shader, light scattering with haze in the valleys (`atmosphere.ts`), and clouds you can fly through (`cloudscape.ts`).
+- **Monsters and cockpit**: grown from code, with bones, jaws and wings (`monsters.ts`), and a cockpit with dials, live screens, a gunsight glass and rain or frost on the canopy (`cockpit.ts`, `components/cockpit.tsx`).
+- **Weather**: seven skies with their own light, clouds, haze, waves and film grade. Snow covers mountains, trees and roads, and flakes, rain and lightning come and go with it (`world.ts`).
+- **Particles**: wingtip vortices, wreckage and burning blasts (`flow.ts`, `effects.ts`).
+- **Missiles and drones** (`rockets.ts`, `deck.ts`, `drones.ts`): one instanced model each for the missile, the cluster drone and the support drone, with shiny metal that mirrors the sky, a row of glowing beads in the missile flame and colored smoke. The missile menu, the start screen and the cover all use the same models.
+- **Bloom and color grading**: lamps, windows, engines and missiles glow; shadows, midtones and highlights are graded separately for each weather (`engine.ts`).

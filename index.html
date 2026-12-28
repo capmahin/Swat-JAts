@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#04060d" />
+    <meta name="description" content="SWAT JATS — a dark atmospheric night-patrol dogfighter. You are Vesper-4 above the storm-choked Ash Shelf, hunting the Choir — automated black-wing interceptors that broadcast your missing wingman's callsign. Eight jets, a one-hit power missile, a support wingman from Sector 02, jammer buoys to hunt, and Cantor-01 waiting above the storm ceiling. Plays with mouse, keyboard or touch."/>
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="icon" href="/icon.ico" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>SWAT JATS — Night-Patrol Dogfighter</title>
+    <style>
+      body { margin: 0; background: #2a1420; }
+      #cover { position: fixed; inset: 0; z-index: 100; background: #2a1420; transition: opacity 0.5s; }
+      #cover img { width: 100%; height: 100%; object-fit: cover; }
+      #cover span { position: absolute; left: 50%; bottom: 3.5%; transform: translateX(-50%) skewX(-8deg); white-space: nowrap; padding: 0.35em 1em; font: 700 clamp(17px, 2vw, 26px) "Saira Variable", system-ui, sans-serif; color: #0a0913; background: #ffd34f; border: 3px solid #0a0913; box-shadow: 5px 5px 0 #0a0913; visibility: hidden; }
+      #cover.ready { cursor: pointer; }
+      #cover.ready span { visibility: visible; }
+      #cover.gone { opacity: 0; pointer-events: none; }
+    </style>
+  </head>
+  <body>
+    <!-- Cover art, on screen while the game builds its world. main.tsx and useGame.ts take it from here. -->
+    <picture id="cover">
+      <source media="(orientation: portrait)" srcset="/cover-tall.webp" />
+      <img src="/cover.webp" alt="Swat Jats: three black and red jets with colored missiles and two drones fly out of a golden sunset over the sea, between forested mountains" />
+      <span>Press any key or click to start</span>
+    </picture>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

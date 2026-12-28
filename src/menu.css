@@ -1,0 +1,449 @@
+/*
+ * Start screen: the game's own sunset with type in bone, yellow and ink. The
+ * lettering and the jet are drawn by the game (poster.ts); this is the type.
+ */
+.mn {
+  --ink: #12070c;
+  --bone: #fff6ea;
+  --blue: #a3182a;
+  --beam: #ffd52e;
+  --tide: #ffd9b8;
+  color: var(--bone);
+  font-family: "Saira Variable", "Space Grotesk Variable", system-ui, sans-serif;
+  display: grid;
+  grid-template: "lead . spec" 1fr "strip strip strip" auto / minmax(300px, 25vw) 1fr minmax(240px, 19vw);
+  gap: 0 24px;
+  padding: 76px clamp(20px, 4vw, 64px) 22px;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.mn-stage {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  touch-action: none;
+  /* The sky behind the words changes as the jet flies, so they stand on their own shade. */
+  background:
+    linear-gradient(270deg, rgba(24, 6, 14, 0.62), rgba(24, 6, 14, 0) 31%),
+    linear-gradient(35deg, rgba(24, 6, 14, 0.66), rgba(24, 6, 14, 0) 36%),
+    linear-gradient(0deg, rgba(24, 6, 14, 0.6), rgba(24, 6, 14, 0) 34%);
+}
+.mn-spec,
+.mn-links,
+.mn-best {
+  text-shadow: 0 1px 6px rgba(24, 6, 14, 0.7);
+}
+.mn-stage:active {
+  cursor: grabbing;
+}
+.mn-lead,
+.mn-spec,
+.mn-best {
+  position: relative;
+  pointer-events: none;
+}
+.mn button {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.mn button:focus-visible {
+  outline: 2px solid var(--beam);
+  outline-offset: 3px;
+}
+.mn-lead {
+  grid-area: lead;
+  align-self: end;
+  margin-bottom: 14px;
+}
+.mn-launch {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: min(100%, 340px);
+  height: 62px;
+  margin-top: 16px;
+  padding: 0 20px;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ink);
+  background: var(--beam);
+  clip-path: polygon(0 0, 100% 0, 100% 64%, calc(100% - 20px) 100%, 0 100%);
+  transition: background 0.15s, padding 0.2s;
+}
+.mn-launch:hover {
+  background: #fff0a0;
+  padding-left: 28px;
+}
+.mn-launch kbd {
+  margin-left: auto;
+  font: 600 13px "Saira Variable", sans-serif;
+  opacity: 0.66;
+}
+.mn-links {
+  width: min(100%, 340px);
+  margin-top: 12px;
+}
+.mn-links button {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  width: 100%;
+  padding: 10px 2px;
+  font-size: 16px;
+  font-weight: 600;
+  border-bottom: 2px solid rgba(255, 213, 46, 0.4);
+}
+.mn-links b {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--tide);
+}
+.mn-links button:hover,
+.mn-links button[aria-expanded="true"] {
+  color: var(--beam);
+  border-color: var(--beam);
+}
+.mn-plan {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  bottom: 0;
+  width: 350px;
+  max-width: 100%;
+  padding: 16px;
+  background: var(--ink);
+  border-top: 3px solid var(--beam);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+}
+@media (min-width: 820px) {
+  .mn-plan { left: calc(100% + 14px); }
+}
+.mn-plan p {
+  margin-bottom: 8px;
+  font-size: 14px;
+  color: var(--tide);
+}
+.mn-plan button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 10px;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+}
+.mn-plan button span + span {
+  font-weight: 400;
+  font-size: 13.5px;
+  color: var(--tide);
+}
+.mn-plan button:hover:not(:disabled) { background: rgba(143, 180, 196, 0.14); }
+.mn-plan button:disabled { opacity: 0.4; cursor: default; }
+.mn-plan button[aria-pressed="true"] { background: var(--beam); color: #1c1204; }
+.mn-plan button[aria-pressed="true"] span + span { color: #4a3208; }
+
+.mn-spec {
+  grid-area: spec;
+  align-self: center;
+}
+.mn-name {
+  font: 400 clamp(30px, 2.9vw, 46px) / 0.95 "Saira Stencil One", sans-serif;
+  text-transform: uppercase;
+  animation: mn-stamp 0.5s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+@keyframes mn-stamp {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 -5% 0 0); }
+}
+.mn-role { margin-top: 8px; font-size: 16px; }
+.mn-ability { margin-top: 2px; font-size: 15px; }
+.mn-bars { margin-top: 18px; }
+.mn-bars div {
+  display: grid;
+  grid-template-columns: 58px 1fr;
+  align-items: center;
+  padding: 5px 0;
+  font-size: 14px;
+}
+.mn-bars dd {
+  height: 7px;
+  background: rgba(255, 246, 234, 0.24);
+  /* Ticks every tenth, like a fuel gauge. */
+  mask: repeating-linear-gradient(90deg, #000 0 calc(10% - 2px), transparent calc(10% - 2px) 10%);
+}
+.mn-bars dd span {
+  display: block;
+  height: 100%;
+  background: #d8e85a;
+  transform-origin: left;
+  transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.mn-paint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 18px;
+  font-size: 14px;
+}
+.mn-paint button {
+  flex-shrink: 0;
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  border: 2px solid var(--bone);
+}
+.mn-paint button[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--bone); }
+.mn-paint span { margin-left: 5px; }
+
+.mn-strip {
+  grid-area: strip;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+}
+.mn-strip button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 10px 4px 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--bone);
+  border-bottom: 4px solid rgba(255, 213, 46, 0.4);
+  transition: color 0.15s, border-color 0.15s;
+}
+.mn-strip img {
+  height: clamp(72px, 13vh, 118px);
+  width: auto;
+  transition: transform 0.3s cubic-bezier(0.2, 0.9, 0.25, 1), filter 0.2s;
+}
+.mn-strip button:hover img { transform: translateY(-4px); }
+.mn-strip button[aria-pressed="true"] {
+  background: var(--blue);
+  border-color: var(--beam);
+  clip-path: polygon(0 14px, 14px 0, 100% 0, 100% 100%, 0 100%);
+}
+.mn-strip button[aria-pressed="true"] img {
+  transform: translateY(-3px) scale(1.06);
+}
+.mn-best {
+  position: absolute;
+  right: clamp(20px, 4vw, 64px);
+  top: 62px;
+  font-size: 15px;
+  color: var(--tide);
+}
+
+/* Phones held upright: title, jet, specs, hangar, launch. */
+@media (max-width: 1100px) and (orientation: portrait) {
+  .mn {
+    display: flex;
+    flex-direction: column;
+    padding: 62px 18px 14px;
+  }
+  .mn-lead { display: contents; }
+  .mn-launch kbd, .mn-best { display: none; }
+  .mn-spec { order: 1; align-self: stretch; margin-top: auto; }
+  .mn-name { font-size: 30px; }
+  .mn-role { margin-top: 3px; }
+  .mn-bars { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; margin-top: 8px; }
+  .mn-bars div { grid-template-columns: 48px 1fr; padding: 3px 0; }
+  .mn-paint { margin-top: 10px; gap: 9px; }
+  .mn-paint button { width: 32px; height: 32px; }
+  .mn-strip { order: 2; display: flex; overflow-x: auto; margin: 8px -18px 0; padding: 0 18px; scrollbar-width: none; flex-shrink: 0; }
+  .mn-strip button { flex: 1 0 84px; padding-top: 14px; }
+  .mn-strip img { height: 74px; }
+  .mn-links { order: 3; position: relative; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 100%; margin-top: 6px; flex-shrink: 0; }
+  .mn-links button { flex-direction: column; font-size: 15px; padding: 8px 0; text-align: left; }
+  .mn-links b { font-size: 13px; }
+  .mn-launch { order: 4; position: relative; width: 100%; height: 56px; margin-top: 12px; flex-shrink: 0; }
+  .mn-plan { left: 18px; right: 18px; width: auto; bottom: 84px; }
+}
+
+/* Phones held sideways, and very short windows. */
+@media (max-height: 560px) and (orientation: landscape) {
+  .mn { grid-template-columns: minmax(230px, 30vw) 1fr minmax(180px, 24vw); padding: 50px 18px 6px; gap: 0 12px; }
+  .mn-ability, .mn-links b, .mn-best, .mn-launch kbd { display: none; }
+  .mn-launch { height: 46px; margin-top: 10px; font-size: 17px; }
+  .mn-links { display: flex; gap: 14px; margin-top: 4px; }
+  .mn-links button { width: auto; font-size: 13.5px; padding: 7px 0; white-space: nowrap; }
+  .mn-name { font-size: 25px; }
+  .mn-role { font-size: 13.5px; margin-top: 2px; }
+  .mn-bars { margin-top: 5px; }
+  .mn-bars div { padding: 2px 0; font-size: 13px; }
+  .mn-paint { margin-top: 6px; }
+  .mn-paint button { width: 24px; height: 24px; }
+  .mn-strip button { padding: 4px 2px; font-size: 13px; }
+  .mn-strip img { height: 52px; }
+  .mn-paint { flex-wrap: nowrap; }
+  .mn-paint span { display: none; }
+  .mn-plan { position: fixed; top: 48px; bottom: auto; left: max(262px, calc(30vw + 22px)); width: 360px; max-height: calc(100vh - 56px); overflow-y: auto; padding: 10px 12px; }
+  .mn-plan button { padding: 7px 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mn-name { animation: none; }
+  .mn-strip img, .mn-bars dd span { transition: none; }
+}
+/*
+ * Every other menu: the same sunset as wallpaper, with inked cards on top.
+ * --comic is the picture taken by poster.ts.
+ */
+.story-overlay,
+.comic-pop {
+  --ink: #12070c;
+  --bone: #fff6ea;
+  --beam: #ffd52e;
+  background: linear-gradient(rgba(30, 8, 16, 0.5), rgba(18, 7, 12, 0.72)), var(--comic, none) center / cover, #3a0a16;
+  font-family: "Saira Variable", "Space Grotesk Variable", system-ui, sans-serif;
+}
+/* A paused or lost flight still shows through. */
+.comic-pop { background: linear-gradient(rgba(58, 10, 22, 0.66), rgba(18, 7, 12, 0.86)); }
+.comic-pop:not(.is-pause) { background: linear-gradient(rgba(58, 10, 22, 0.3), rgba(18, 7, 12, 0.62)), var(--comic, none) center / cover, #3a0a16; }
+
+.story-overlay > div,
+.comic-pop .panel {
+  position: relative;
+  border: 4px solid var(--ink);
+  border-radius: 0;
+  outline: 2px solid var(--beam);
+  background:
+    radial-gradient(circle, rgba(163, 24, 42, 0.5) 1.4px, transparent 1.8px) 0 0 / 9px 9px,
+    linear-gradient(160deg, #4d0f1e, #240a12 60%);
+  box-shadow: 9px 9px 0 rgba(18, 7, 12, 0.85);
+  backdrop-filter: none;
+}
+.story-overlay > div { padding: 20px clamp(16px, 3vw, 30px) 26px; }
+.comic-pop .panel::before,
+.comic-pop .panel::after { display: none; }
+
+.story-overlay h2,
+.comic-pop h2 {
+  font-family: "Saira Stencil One", sans-serif;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--beam);
+  text-shadow: 3px 3px 0 var(--ink);
+}
+.comic-pop h2 span {
+  color: var(--beam);
+  -webkit-text-stroke: 0;
+}
+.comic-pop h2 span + span { color: #ff4a3a; }
+.comic-pop .panel p,
+.story-overlay p { color: #ffe3cc; }
+.comic-pop .panel .font-mono,
+.story-overlay .font-mono {
+  font-family: "Saira Variable", sans-serif;
+  font-size: 13.5px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: #ffc9a0;
+}
+.comic-pop .panel .font-mono.tabular-nums { font-size: 17px; font-weight: 700; color: var(--bone); }
+.comic-pop .panel .font-mono.tabular-nums.text-cyber-lime { font-size: 44px; color: var(--beam); }
+.story-overlay p { font-size: 14px; }
+
+.comic-pop .btn,
+.story-overlay .btn {
+  height: 50px;
+  border: 3px solid var(--ink);
+  border-radius: 0;
+  font: 700 17px "Saira Variable", sans-serif;
+  letter-spacing: 0;
+  text-transform: none;
+  text-shadow: none;
+}
+.comic-pop .btn-primary,
+.story-overlay .btn-primary {
+  color: var(--ink);
+  background: var(--beam);
+  box-shadow: 5px 5px 0 var(--ink);
+}
+.comic-pop .btn-primary:hover,
+.story-overlay .btn-primary:hover { background: #fff0a0; }
+.comic-pop .btn-outline { color: var(--bone); background: #a3182a; box-shadow: 5px 5px 0 var(--ink); }
+.comic-pop .btn-outline:hover { background: #c9282b; }
+.comic-pop .btn-ghost { height: 42px; border-color: transparent; color: #ffd9b8; }
+.comic-pop .btn-ghost:hover { color: var(--beam); text-shadow: none; }
+
+.comic-pop,
+.story-overlay,
+.mn-plan {
+  scrollbar-width: thin;
+  scrollbar-color: #a3182a transparent;
+}
+
+/* Low windows: every pop-up fits without scrolling. */
+@media (max-height: 560px) and (min-width: 660px) {
+  .comic-pop { padding: 50px 16px 10px; }
+  .comic-pop .panel { padding: 12px 24px; }
+  .comic-pop .panel > * { margin-top: 6px; }
+  .comic-pop .panel > :first-child { display: none; }
+  .comic-pop .panel h2 { margin-top: 0; font-size: 34px; line-height: 1; }
+  .comic-pop .panel h2 span { display: inline; margin-right: 0.2em; }
+  .comic-pop .btn { height: 44px; }
+  .comic-pop .btn-ghost { height: 34px; }
+  .is-over .panel { max-width: 460px; }
+  .is-over .panel .py-4 { padding: 6px 0; }
+  .is-over .panel .py-3 { padding: 6px; }
+  .is-over .panel .mt-1\.5 { margin-top: 2px; }
+  .is-over .panel .font-mono.tabular-nums.text-cyber-lime { font-size: 34px; }
+  .is-over .panel > p { display: none; }
+  .ending-overlay .panel { max-width: 760px; }
+  .ending-overlay .panel > .flex { flex-direction: row; margin-top: 12px; }
+  .ending-overlay .ending-choice { flex: 1; align-content: start; }
+}
+
+.story-close,
+.story-entry,
+.log-card,
+.ending-choice {
+  border: 2px solid #12070c;
+  border-radius: 0;
+  background: rgba(18, 7, 12, 0.55);
+}
+.story-entry { border-left: 6px solid #ffd52e; }
+.story-entry .font-mono { font-weight: 700; }
+.story-close { background: #ffd52e; color: #12070c; }
+.story-close:hover { background: #fff0a0; color: #12070c; }
+.ending-choice { background: #a3182a; box-shadow: 5px 5px 0 #12070c; }
+.ending-choice:hover:not(:disabled) { background: #c9282b; border-color: #ffd52e; box-shadow: 5px 5px 0 #12070c; }
+.ending-choice.is-secret:not(:disabled) { background: #3d5c35; border-color: #d8e85a; }
+.ending-choice-title { font-family: "Saira Variable", sans-serif; font-size: 18px; letter-spacing: 0; text-transform: none; color: #ffd52e; }
+.ending-choice-desc { font-size: 14px; color: #ffe9d6; }
+
+.upgrade-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 11px 0;
+  border-bottom: 2px solid rgba(18, 7, 12, 0.7);
+}
+.story-overlay .upgrade-row .font-mono { font-size: 17px; font-weight: 700; color: var(--bone); }
+.upgrade-buy {
+  flex-shrink: 0;
+  min-width: 112px;
+  height: 42px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #12070c;
+  background: #ffd52e;
+  border: 3px solid #12070c;
+  cursor: pointer;
+}
+.upgrade-buy:hover:not(:disabled) { background: #fff0a0; }
+.upgrade-buy:focus-visible,
+.comic-pop button:focus-visible,
+.story-overlay button:focus-visible { outline: 3px solid #fff6ea; outline-offset: 3px; }
+.upgrade-buy:disabled {
+  color: #ffc9a0;
+  background: rgba(18, 7, 12, 0.45);
+  cursor: default;
+}
+.story-overlay [class*="text-white/"],
+.comic-pop .panel [class*="text-white/"] { color: #ffc9a0; }

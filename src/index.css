@@ -1,0 +1,2021 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Space Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-void: #04060d;
+  --color-ink: #f4f7ff;
+  --color-cyber-lime: #ffc94d;
+  --color-neon-cyan: #7df9ff;
+  --color-signal-coral: #ff6b4a;
+  --color-soft-mint: #a8ffd8;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: #04060d;
+    color: #f4f7ff;
+    font-family: var(--font-display);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button {
+    font: inherit;
+  }
+
+  ::selection {
+    background: rgba(255, 201, 77, 0.28);
+    color: #f4f7ff;
+  }
+}
+
+@layer components {
+  .app-shell {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: var(--color-void);
+    isolation: isolate;
+  }
+
+  .app-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(60% 52% at 14% 0%, rgba(80, 170, 255, 0.16), transparent 70%),
+      radial-gradient(52% 58% at 92% 100%, rgba(255, 96, 90, 0.12), transparent 70%),
+      radial-gradient(40% 40% at 78% 8%, rgba(120, 220, 255, 0.08), transparent 70%),
+      linear-gradient(180deg, #05081a 0%, #020409 100%);
+  }
+
+  .app-grid {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      opacity: 0.3;
+      background-image: repeating-linear-gradient(90deg, rgba(150, 210, 255, 0.055) 0 1px, transparent 1px 112px);
+      -webkit-mask-image: radial-gradient(82% 72% at 50% 42%, #000 0%, rgba(0, 0, 0, 0.5) 52%, transparent 100%);
+      mask-image: radial-gradient(82% 72% at 50% 42%, #000 0%, rgba(0, 0, 0, 0.5) 52%, transparent 100%);
+    }
+
+  /* Game frame ------------------------------------------------------------ */
+
+  .game-frame {
+    container-type: inline-size;
+    background: linear-gradient(180deg, #071021 0%, #03060e 100%);
+    border: 1px solid rgba(150, 220, 255, 0.3);
+    border-radius: 5px;
+    box-shadow:
+      0 0 0 1px rgba(0, 0, 0, 0.85),
+      0 0 0 6px rgba(8, 16, 32, 0.5),
+      0 0 56px -26px rgba(90, 190, 255, 0.4),
+      0 28px 64px -30px rgba(0, 0, 0, 0.95);
+  }
+
+  .screen-fx {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      background: radial-gradient(122% 96% at 50% 46%, transparent 62%, rgba(2, 4, 10, 0.36) 100%);
+    }
+
+
+  .corner-tick {
+    position: absolute;
+    z-index: 40;
+    width: 14px;
+    height: 14px;
+    pointer-events: none;
+    border: 0 solid rgba(255, 201, 77, 0.65);
+    filter: drop-shadow(0 0 6px rgba(255, 201, 77, 0.5));
+  }
+
+  .corner-tick.tl {
+    top: 8px;
+    left: 8px;
+    border-top-width: 1px;
+    border-left-width: 1px;
+  }
+
+  .corner-tick.tr {
+    top: 8px;
+    right: 8px;
+    border-top-width: 1px;
+    border-right-width: 1px;
+  }
+
+  .corner-tick.bl {
+    bottom: 8px;
+    left: 8px;
+    border-bottom-width: 1px;
+    border-left-width: 1px;
+  }
+
+  .corner-tick.br {
+    right: 8px;
+    bottom: 8px;
+    border-right-width: 1px;
+    border-bottom-width: 1px;
+  }
+
+  /* Typography ------------------------------------------------------------ */
+
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 0.5625rem;
+    line-height: 1;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+  }
+
+  .hero-title {
+    font-size: clamp(3rem, 15.5cqw, 5.75rem);
+    line-height: 0.82;
+    font-weight: 700;
+    letter-spacing: -0.055em;
+  }
+
+  .result-title {
+    font-size: clamp(2.85rem, 13.5cqw, 4.75rem);
+    line-height: 0.84;
+    font-weight: 700;
+    letter-spacing: -0.05em;
+  }
+
+  .text-outline-mint {
+    color: transparent;
+    -webkit-text-stroke: 1.4px var(--color-neon-cyan);
+    filter: drop-shadow(0 0 22px rgba(125, 249, 255, 0.5));
+  }
+
+  .text-outline-coral {
+    color: transparent;
+    -webkit-text-stroke: 1.4px var(--color-signal-coral);
+    filter: drop-shadow(0 0 22px rgba(255, 107, 74, 0.5));
+  }
+
+  @supports not (-webkit-text-stroke: 1px #000) {
+    .text-outline-mint {
+      color: var(--color-neon-cyan);
+    }
+
+    .text-outline-coral {
+      color: var(--color-signal-coral);
+    }
+  }
+
+  /* HUD ------------------------------------------------------------------- */
+
+  .hud-bar {
+    pointer-events: none;
+    padding: 0.75rem 0.9rem 2rem;
+    background: linear-gradient(180deg, rgba(4, 6, 13, 0.95) 0%, rgba(4, 6, 13, 0.76) 46%, rgba(4, 6, 13, 0) 100%);
+  }
+
+  @media (min-width: 640px) {
+    .hud-bar {
+      padding: 1rem 1.25rem 2.5rem;
+    }
+  }
+
+  .hud-score {
+    color: #ffffff;
+    text-shadow:
+      0 0 18px rgba(255, 201, 77, 0.4),
+      0 0 46px rgba(255, 201, 77, 0.16),
+      0 2px 0 rgba(2, 5, 12, 0.9);
+  }
+
+  .hud-label {
+    font-family: var(--font-mono);
+    font-size: 0.5625rem;
+    line-height: 1;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: rgba(190, 220, 255, 0.5);
+  }
+
+  @media (min-width: 640px) {
+    .hud-label {
+      font-size: 0.625rem;
+    }
+  }
+
+  .hull-pip {
+    display: inline-block;
+    width: 0.5rem;
+    height: 0.95rem;
+    transform: skewX(-12deg);
+    border: 1px solid rgba(125, 249, 255, 0.32);
+    border-radius: 2px;
+    background: linear-gradient(180deg, rgba(125, 249, 255, 0.09), rgba(125, 249, 255, 0.02));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  }
+
+  .hull-pip.is-on {
+    background: linear-gradient(180deg, #eaffff 0%, #7df9ff 45%, #2b9bc4 100%);
+    border-color: rgba(210, 250, 255, 0.8);
+    box-shadow:
+      0 0 12px rgba(125, 249, 255, 0.75),
+      inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  }
+
+  .chain-pip {
+    display: inline-block;
+    width: 0.3rem;
+    height: 0.3rem;
+    background: var(--color-cyber-lime);
+    transform: rotate(45deg);
+    box-shadow: 0 0 8px rgba(255, 201, 77, 0.6);
+  }
+
+  /* Panels ---------------------------------------------------------------- */
+
+  .panel {
+    position: relative;
+    border: 1px solid rgba(160, 210, 255, 0.14);
+    border-radius: 4px;
+    background: linear-gradient(160deg, rgba(30, 50, 90, 0.5) 0%, rgba(12, 20, 38, 0.72) 42%, rgba(6, 10, 22, 0.82) 100%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.14),
+      inset 0 -24px 40px -24px rgba(0, 0, 0, 0.6),
+      0 20px 46px -26px rgba(0, 0, 0, 0.95),
+      0 0 34px -16px rgba(90, 180, 255, 0.35);
+    backdrop-filter: blur(6px);
+  }
+
+  .panel::before,
+  .panel::after {
+    content: "";
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    pointer-events: none;
+    border: 0 solid rgba(125, 249, 255, 0.7);
+  }
+
+  .panel::before {
+    top: -1px;
+    left: -1px;
+    border-top-width: 1px;
+    border-left-width: 1px;
+  }
+
+  .panel::after {
+    right: -1px;
+    bottom: -1px;
+    border-right-width: 1px;
+    border-bottom-width: 1px;
+  }
+
+  /* Controls -------------------------------------------------------------- */
+
+  .keycap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.42rem;
+    height: 1.38rem;
+    padding: 0 0.32rem;
+    border: 1px solid rgba(190, 225, 255, 0.25);
+    border-radius: 4px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0.05) 45%, rgba(0, 0, 0, 0.25) 100%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.25),
+      0 2px 4px rgba(0, 0, 0, 0.5);
+    color: rgba(240, 248, 255, 0.92);
+    font-family: var(--font-mono);
+    font-size: 0.58rem;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+
+  .keycap--wide {
+    padding: 0 0.5rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
+  .btn {
+    display: flex;
+    width: 100%;
+    height: 3rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.55rem;
+    padding: 0 1rem;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    font-family: var(--font-display);
+    font-size: 0.76rem;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition:
+      background-color 0.18s ease,
+      border-color 0.18s ease,
+      color 0.18s ease,
+      box-shadow 0.2s ease,
+      transform 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .btn:focus-visible,
+  .icon-btn:focus-visible {
+    outline: 2px solid var(--color-cyber-lime);
+    outline-offset: 2px;
+  }
+
+  .btn-primary {
+    border-color: rgba(255, 255, 255, 0.4);
+    background: linear-gradient(180deg, #fff6d8 0%, #ffd76a 38%, #f5b921 78%, #c47f12 100%);
+    color: #05121a;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.8),
+      inset 0 -2px 0 rgba(0, 0, 0, 0.25),
+      0 0 30px -4px rgba(255, 201, 77, 0.55),
+      0 10px 22px -12px rgba(0, 0, 0, 0.9);
+  }
+
+  .btn-primary:hover {
+    border-color: rgba(255, 255, 255, 0.7);
+    background: linear-gradient(180deg, #ffffff 0%, #e9ffa0 36%, #c6f24a 76%, #9ad630 100%);
+    color: #05121a;
+    transform: translateY(-1px);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      inset 0 -2px 0 rgba(0, 0, 0, 0.2),
+      0 0 42px -2px rgba(255, 201, 77, 0.75),
+      0 14px 26px -12px rgba(0, 0, 0, 0.9);
+  }
+
+  .btn-primary:active {
+    transform: translateY(1px) scale(0.995);
+    box-shadow:
+      inset 0 2px 4px rgba(0, 0, 0, 0.3),
+      0 0 18px -4px rgba(255, 201, 77, 0.5);
+  }
+
+  .btn-outline {
+    border-color: rgba(170, 215, 255, 0.26);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.025) 46%, rgba(0, 0, 0, 0.2) 100%);
+    color: var(--color-ink);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.16),
+      0 10px 22px -14px rgba(0, 0, 0, 0.9);
+  }
+
+  .btn-outline:hover {
+    border-color: rgba(125, 249, 255, 0.6);
+    color: #eaffff;
+    transform: translateY(-1px);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.2),
+      0 0 26px -6px rgba(125, 249, 255, 0.6);
+  }
+
+  .btn-ghost {
+    height: 2.5rem;
+    border-color: transparent;
+    background: transparent;
+    color: rgba(205, 228, 255, 0.5);
+    font-size: 0.7rem;
+    letter-spacing: 0.14em;
+  }
+
+  .btn-ghost:hover {
+    color: #ffffff;
+    text-shadow: 0 0 16px rgba(125, 249, 255, 0.6);
+  }
+
+  .icon-btn {
+    display: grid;
+    width: 2.35rem;
+    height: 2.35rem;
+    place-items: center;
+    border: 1px solid rgba(170, 215, 255, 0.22);
+    border-radius: 6px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.03) 46%, rgba(0, 0, 0, 0.24) 100%);
+    color: rgba(226, 240, 255, 0.72);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.18),
+      0 8px 18px -12px rgba(0, 0, 0, 0.9);
+    cursor: pointer;
+    transition:
+      border-color 0.18s ease,
+      background-color 0.18s ease,
+      color 0.18s ease,
+      box-shadow 0.18s ease,
+      transform 0.18s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .icon-btn:hover {
+    border-color: rgba(125, 249, 255, 0.55);
+    color: #ffffff;
+    transform: translateY(-1px);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.22),
+      0 0 24px -6px rgba(125, 249, 255, 0.65);
+  }
+
+  /* Overlays -------------------------------------------------------------- */
+
+  .start-overlay {
+    background: linear-gradient(
+      180deg,
+      rgba(4, 8, 20, 0.92) 0%,
+      rgba(4, 8, 20, 0.72) 24%,
+      rgba(4, 8, 20, 0.16) 54%,
+      rgba(4, 8, 20, 0.68) 82%,
+      rgba(3, 6, 14, 0.94) 100%
+    );
+  }
+
+  .overlay-scroll {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .overlay-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  .status-dot {
+    display: inline-block;
+    width: 0.36rem;
+    height: 0.36rem;
+    background: var(--color-cyber-lime);
+    animation: vl-pulse 2.2s ease-out infinite;
+  }
+
+  /* Responsive input hints ------------------------------------------------ */
+
+  .input-desktop {
+    display: flex;
+  }
+
+  .input-touch {
+    display: none;
+  }
+
+  .only-touch {
+    display: none;
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    .input-desktop {
+      display: none;
+    }
+
+    .input-touch {
+      display: flex;
+    }
+
+    .only-touch {
+      display: inline;
+    }
+
+    .only-desktop {
+      display: none;
+    }
+  }
+
+  /* Side rails only appear when there is genuinely room for them. */
+  .side-rail {
+    display: none;
+  }
+
+  @media (min-width: 1280px) and (min-height: 720px) {
+    .side-rail {
+      display: flex;
+    }
+  }
+}
+
+@keyframes vl-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 201, 77, 0.5);
+  }
+  70% {
+    box-shadow: 0 0 0 5px rgba(255, 201, 77, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 201, 77, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-dot {
+    animation: none;
+  }
+
+  .btn,
+  .icon-btn {
+    transition: none;
+  }
+}
+
+/* Short landscape viewports (phones on their side) get a condensed deck.
+   Kept unlayered so these overrides outrank single-purpose utility classes. */
+@media (orientation: landscape) and (max-height: 560px) {
+  .start-overlay {
+    padding-top: 0.5rem;
+    padding-bottom: 0.65rem;
+  }
+
+  .start-overlay .hero-title {
+    margin-top: 0.4rem;
+    font-size: clamp(1.75rem, 8.4cqw, 2.75rem);
+  }
+
+  .start-overlay .hero-chip,
+  .start-overlay .hero-desc,
+  .start-overlay .story-link {
+    display: none;
+  }
+
+  .start-overlay .start-spacer {
+    min-height: 0.5rem;
+  }
+
+  .start-overlay .btn-primary {
+    height: 2.7rem;
+  }
+
+  .start-overlay .start-meta {
+    margin-top: 0.4rem;
+  }
+}
+
+/* PBR charge gauge fill (used by the HUD). */
+.charge-fill {
+  background: linear-gradient(90deg, #a3140f 0%, #ff4a30 55%, #fff0d8 100%);
+  box-shadow: 0 0 12px rgba(255, 74, 48, 0.65);
+  transition: width 0.06s linear;
+}
+
+.charge-fill.is-ready {
+  background: linear-gradient(90deg, #ff4a30 0%, #fff0d8 55%, #ffffff 100%);
+  box-shadow: 0 0 16px rgba(255, 120, 80, 0.9);
+}
+
+/* ---------------------------------------------------------------------- */
+/*                     Hangar picker (start screen)                        */
+/* ---------------------------------------------------------------------- */
+
+.hangar-jet {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.16rem;
+  min-width: 0;
+  padding: 0.34rem 0.18rem 0.3rem;
+  border: 1px solid rgba(170, 215, 255, 0.16);
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.015) 50%, rgba(0, 0, 0, 0.2) 100%);
+  color: rgba(214, 232, 255, 0.6);
+  font-family: var(--font-mono);
+  font-size: 0.46rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  line-height: 1;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease,
+    background 0.16s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hangar-jet svg {
+  width: 1.45rem;
+  height: 1.45rem;
+}
+
+.hangar-jet:hover {
+  border-color: rgba(125, 249, 255, 0.5);
+  color: rgba(240, 250, 255, 0.9);
+}
+
+.hangar-jet.is-active {
+  border-color: rgba(125, 249, 255, 0.75);
+  background: linear-gradient(180deg, rgba(125, 249, 255, 0.2) 0%, rgba(60, 140, 200, 0.12) 55%, rgba(0, 0, 0, 0.25) 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 0 18px -4px rgba(125, 249, 255, 0.65);
+}
+
+.hangar-jet:focus-visible,
+.hangar-swatch:focus-visible,
+.weapon-btn:focus-visible {
+  outline: 2px solid var(--color-cyber-lime);
+  outline-offset: 2px;
+}
+
+.hangar-jet-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hangar-swatch {
+  width: 1.35rem;
+  height: 1.35rem;
+  flex: none;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 999px;
+  cursor: pointer;
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hangar-swatch:hover {
+  transform: scale(1.08);
+}
+
+/* ---------------------------------------------------------------------- */
+/*                         Special weapon dock (HUD)                       */
+/* ---------------------------------------------------------------------- */
+
+.weapon-btn {
+  position: relative;
+  display: grid;
+  width: 3.15rem;
+  padding: 0.3rem 0.25rem 0.6rem;
+  place-items: center;
+  gap: 0.14rem;
+  border: 1px solid rgba(255, 150, 110, 0.28);
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(60, 30, 34, 0.62) 0%, rgba(22, 16, 24, 0.72) 46%, rgba(6, 8, 14, 0.82) 100%);
+  color: rgba(255, 196, 170, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 8px 20px -12px rgba(0, 0, 0, 0.95);
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    border-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.12s ease;
+}
+
+.weapon-btn.is-ready {
+  border-color: rgba(255, 150, 110, 0.72);
+  color: #ffe2d2;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 22px -6px rgba(255, 96, 56, 0.75),
+    0 8px 20px -12px rgba(0, 0, 0, 0.95);
+}
+
+.weapon-btn:active {
+  transform: translateY(1px) scale(0.98);
+}
+
+.weapon-key {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+  text-shadow:
+    0 0 10px rgba(255, 110, 70, 0.85),
+    0 1px 0 rgba(2, 5, 12, 0.9);
+}
+
+.weapon-name {
+  font-family: var(--font-mono);
+  font-size: 0.4rem;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.78;
+}
+
+.weapon-bar {
+  position: absolute;
+  right: 0.28rem;
+  bottom: 0.26rem;
+  left: 0.28rem;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.weapon-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #ff3b2a 0%, #ffb199 100%);
+  box-shadow: 0 0 8px rgba(255, 80, 48, 0.85);
+  transition: width 0.08s linear;
+}
+
+/* Missile menu: a row in the middle on wide screens, a column on the left on phones. */
+.missile-menu {
+  position: absolute;
+  bottom: 1rem;
+  left: 50%;
+  z-index: 20;
+  display: flex;
+  gap: 0.35rem;
+  transform: translateX(-50%);
+}
+
+.missile-card,
+.missile-fire {
+  position: relative;
+  display: grid;
+  width: 5.6rem;
+  height: 5.2rem;
+  place-items: center;
+  align-content: center;
+  gap: 0.2rem;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.5);
+  font-family: var(--font-display);
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Fills from below while the missile reloads. */
+.missile-card::before {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--load);
+  background: color-mix(in srgb, var(--missile) 9%, transparent);
+  content: "";
+}
+
+.missile-card > * {
+  position: relative;
+}
+
+.missile-card.is-ready {
+  color: var(--missile);
+}
+
+.missile-card.is-picked {
+  border-color: var(--missile);
+  box-shadow: 0 0 20px -4px var(--missile);
+}
+
+.missile-key {
+  position: absolute !important;
+  top: 0.2rem;
+  left: 0.32rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1;
+  color: #ffffff;
+}
+
+.missile-name {
+  align-self: end;
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1;
+  color: #ffffff;
+}
+
+.missile-card:not(.is-ready) .missile-name {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.missile-card {
+  align-content: end;
+  padding-bottom: 0.4rem;
+  text-shadow: 0 1px 3px #000000, 0 0 6px #000000;
+}
+
+.missile-fire {
+  width: 4.4rem;
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(8, 10, 18, 0.78);
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.missile-fire.is-ready {
+  border-color: #ffffff;
+  background: var(--missile);
+  color: #12070c;
+}
+
+.missile-fire kbd {
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+.missile-card:focus-visible,
+.missile-fire:focus-visible {
+  outline: 2px solid var(--color-cyber-lime);
+  outline-offset: 2px;
+}
+
+@media (max-width: 720px) {
+  .missile-menu {
+    bottom: 7.2rem;
+    left: 0.75rem;
+    flex-direction: column;
+    transform: none;
+  }
+
+  .missile-card,
+  .missile-fire {
+    width: 3.7rem;
+    height: 2.9rem;
+    gap: 0.1rem;
+  }
+
+  .missile-name {
+    font-size: 0.6rem;
+  }
+
+  .missile-key,
+  .missile-fire kbd {
+    display: none;
+  }
+}
+
+@media (max-height: 560px) and (min-width: 721px) {
+  .missile-menu {
+    bottom: 0.75rem;
+  }
+
+  .missile-card,
+  .missile-fire {
+    width: 4.2rem;
+    height: 3.8rem;
+  }
+}
+
+/* Landscape phones keep the condensed deck; the hangar is scroll-available
+   on taller layouts instead of pushing Launch below the fold. */
+@media (orientation: landscape) and (max-height: 560px) {
+  .start-overlay .start-hangar {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------------- */
+/*                        Story: comms + mission log                       */
+/* ---------------------------------------------------------------------- */
+
+.story-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #ffb199;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    color 0.16s ease,
+    text-shadow 0.16s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.story-link:hover {
+  color: #ffffff;
+  text-shadow: 0 0 14px rgba(255, 140, 100, 0.8);
+}
+
+.story-link:focus-visible,
+.story-close:focus-visible {
+  outline: 2px solid var(--color-cyber-lime);
+  outline-offset: 3px;
+}
+
+.comms-toast > div {
+  animation: vl-comms 6.4s ease both;
+}
+
+@keyframes vl-comms {
+  0% {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+  5% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  88% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+
+.story-overlay {
+  background:
+    radial-gradient(90% 60% at 20% 0%, rgba(255, 96, 60, 0.12), transparent 70%),
+    linear-gradient(180deg, rgba(6, 10, 22, 0.97) 0%, rgba(3, 6, 13, 0.985) 100%);
+  backdrop-filter: blur(8px);
+  animation: vl-story-in 0.22s ease both;
+}
+
+@keyframes vl-story-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.story-close {
+  display: grid;
+  width: 2.1rem;
+  height: 2.1rem;
+  place-items: center;
+  border: 1px solid rgba(170, 215, 255, 0.22);
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.03) 46%, rgba(0, 0, 0, 0.24) 100%);
+  color: rgba(226, 240, 255, 0.72);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.story-close:hover {
+  border-color: rgba(255, 140, 100, 0.6);
+  color: #ffffff;
+}
+
+.story-entry {
+  padding: 0.55rem 0.7rem;
+  border: 1px solid rgba(160, 210, 255, 0.12);
+  border-left: 2px solid rgba(255, 140, 100, 0.75);
+  border-radius: 4px;
+  background: linear-gradient(160deg, rgba(30, 50, 90, 0.34) 0%, rgba(10, 16, 32, 0.6) 100%);
+}
+
+.story-entry.is-locked {
+  border-left-color: rgba(160, 210, 255, 0.2);
+  background: rgba(12, 18, 32, 0.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .comms-toast > div,
+  .story-overlay {
+    animation: none;
+  }
+}
+
+/* Short desktop windows (e.g. 1366x768, 1280x720): compact the launch menu so
+   the bigger portrait playfield still shows the whole Start block without scrolling. */
+@media (min-width: 1024px) and (max-height: 820px) {
+  .start-overlay {
+    padding-top: 0.8rem;
+    padding-bottom: 0.9rem;
+  }
+
+  .start-overlay .hero-desc {
+    margin-top: 0.55rem;
+    font-size: 0.8rem;
+    line-height: 1.5;
+  }
+
+  .start-overlay .hero-chip {
+    font-size: 0.5rem;
+  }
+
+  .start-overlay .story-link {
+    margin-top: 0.35rem;
+  }
+
+  .start-overlay .start-spacer {
+    min-height: 0.2rem;
+    flex: 1 1 0;
+  }
+
+  .start-overlay .hero-title {
+    margin-top: 0.4rem;
+    font-size: clamp(2.3rem, 9.5cqw, 3.4rem);
+  }
+
+  .start-overlay .start-hangar {
+    margin-bottom: 0.5rem;
+    padding-top: 0.5rem;
+  }
+
+  .start-overlay .btn-primary {
+    height: 2.9rem;
+  }
+
+  .start-overlay .start-meta {
+    margin-top: 0.35rem;
+  }
+
+  .start-overlay .input-desktop,
+  .start-overlay .input-touch {
+    row-gap: 0.35rem;
+  }
+}
+
+.hangar-trait {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ---------------------------------------------------------------------- */
+/*      Compact side rails for shorter desktops (720-960px tall)          */
+/* ---------------------------------------------------------------------- */
+
+@media (min-width: 1280px) and (max-height: 960px) {
+  .side-rail {
+    gap: 0.6rem;
+    overflow: hidden;
+  }
+
+  .side-rail .panel {
+    padding: 0.8rem 0.85rem !important;
+  }
+
+  .side-rail .panel h2 {
+    font-size: 1.38rem !important;
+    margin-top: 0.45rem !important;
+  }
+
+  .side-rail p {
+    line-height: 1.5 !important;
+  }
+
+  .side-rail .eyebrow {
+    font-size: 0.5rem !important;
+  }
+}
+
+@media (min-width: 1280px) and (max-height: 840px) {
+  .side-rail .panel {
+    padding: 0.62rem 0.78rem !important;
+  }
+
+  .side-rail .side-copy {
+    display: none;
+  }
+}
+
+/* Short desktop rails: the M/N/B panel duplicates the in-game weapon dock, so
+   drop it when vertical space is tight and let the guide + telemetry breathe. */
+@media (min-width: 1280px) and (max-height: 860px) {
+  .side-rail .rail-specials {
+    display: none;
+  }
+}
+
+/* ====================================================================== */
+/*      FULL-WINDOW ARENA (override pass)                                 */
+/*      The game canvas fills the whole screen; everything else floats.   */
+/* ====================================================================== */
+
+.arena-root {
+  background: #04060d;
+}
+
+.arena {
+  container-type: size;
+  background: #04060d;
+  isolation: isolate;
+}
+
+.topbar {
+  position: relative;
+}
+
+.arena > header {
+  background: linear-gradient(180deg, rgba(4, 6, 13, 0.78) 0%, rgba(4, 6, 13, 0.32) 62%, rgba(4, 6, 13, 0) 100%);
+}
+
+.corner-tick {
+  opacity: 0.55;
+}
+
+.icon-btn.is-on {
+  border-color: rgba(255, 201, 77, 0.55);
+  color: #eaffb0;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 24px -6px rgba(255, 201, 77, 0.55);
+}
+
+/* HUD must sit below the floating top bar (44px mobile / 48px desktop). */
+.hud-bar {
+  padding-top: 3.35rem;
+}
+
+@media (min-width: 640px) {
+  .hud-bar {
+    padding-top: 3.7rem;
+    padding-left: 2rem;
+    padding-right: 2rem;
+  }
+}
+
+@media (min-width: 1400px) {
+  .hud-bar {
+    padding-left: 3rem;
+    padding-right: 3rem;
+  }
+}
+
+/* ---------------------------- Start overlay --------------------------- */
+
+.start-inner {
+  padding: 58px 20px 20px;
+}
+
+@media (min-width: 640px) {
+  .start-inner {
+    padding: 68px 32px 28px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .start-inner {
+    padding-left: 56px;
+    padding-right: 56px;
+  }
+}
+
+.start-body {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.start-col {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.start-spacer {
+  flex: 1 1 0%;
+  min-height: 22px;
+}
+
+.start-showcase {
+  display: none;
+}
+
+/* Wide landscape: hero + hangar on the left, the living ship showcase on the right. */
+@media (min-aspect-ratio: 5/4) {
+  .start-overlay {
+    background:
+      linear-gradient(
+        90deg,
+        rgba(4, 8, 20, 0.96) 0%,
+        rgba(4, 8, 20, 0.9) 30%,
+        rgba(4, 8, 20, 0.62) 47%,
+        rgba(4, 8, 20, 0.14) 65%,
+        rgba(4, 8, 20, 0.3) 100%
+      ),
+      linear-gradient(
+        180deg,
+        rgba(4, 8, 20, 0.85) 0%,
+        rgba(4, 8, 20, 0) 20%,
+        rgba(4, 8, 20, 0) 82%,
+        rgba(4, 8, 20, 0.78) 100%
+      );
+  }
+
+  .start-body {
+    flex-direction: row;
+    align-items: stretch;
+  }
+
+  .start-col {
+    flex: 0 0 min(44%, 500px);
+    justify-content: center;
+  }
+
+  .start-spacer {
+    flex: 0 0 1.9rem;
+    min-height: 0;
+  }
+
+  .start-showcase {
+    display: block;
+    flex: 1 1 0%;
+  }
+}
+
+/* ------------------------- Story log cards --------------------------- */
+
+.log-card {
+  padding: 0.7rem 0.8rem;
+  border: 1px solid rgba(160, 210, 255, 0.12);
+  border-radius: 4px;
+  background: linear-gradient(160deg, rgba(30, 50, 90, 0.34) 0%, rgba(10, 16, 32, 0.6) 100%);
+}
+
+/* ------------------- Short landscape (phones on their side) ---------- */
+
+@media (orientation: landscape) and (max-height: 600px) {
+  .start-inner {
+    padding: 46px 22px 10px;
+  }
+
+  .start-overlay .hero-title {
+    margin-top: 0.35rem;
+    font-size: clamp(1.7rem, 8cqw, 2.6rem);
+  }
+
+  .start-overlay .hero-chip,
+  .start-overlay .hero-desc,
+  .start-overlay .story-link,
+  .start-overlay .hangar-trait {
+    display: none;
+  }
+
+  .start-overlay .start-spacer {
+    flex: 0 0 0.55rem;
+    min-height: 0;
+  }
+
+  .start-overlay .start-hangar {
+    display: block;
+    margin-bottom: 0.5rem;
+    padding-top: 0.45rem;
+  }
+
+  .start-overlay .btn-primary {
+    height: 2.7rem;
+  }
+
+  .start-overlay .start-meta {
+    margin-top: 0.35rem;
+  }
+
+  .start-overlay .hangar-jet {
+    padding: 0.22rem 0.12rem 0.2rem;
+  }
+
+  .start-overlay .hangar-jet svg {
+    width: 1.15rem;
+    height: 1.15rem;
+  }
+
+  .start-overlay .hangar-swatch {
+    width: 1.1rem;
+    height: 1.1rem;
+  }
+
+  .start-overlay .mt-4.border-t {
+    margin-top: 0.6rem;
+    padding-top: 0.55rem;
+  }
+}
+
+/* --------- Compact desktop heights (e.g. 1366x768, 1280x720) --------- */
+
+@media (min-width: 900px) and (max-height: 820px) and (min-aspect-ratio: 5/4) {
+  .start-inner {
+    padding-top: 56px;
+    padding-bottom: 14px;
+  }
+
+  .start-overlay .hero-title {
+    font-size: clamp(2.6rem, 7.4cqw, 4.2rem);
+  }
+
+  .start-overlay .hero-desc {
+    margin-top: 0.6rem;
+    font-size: 0.84rem;
+    line-height: 1.55;
+  }
+
+  .start-overlay .story-link {
+    margin-top: 0.4rem;
+  }
+
+  .start-overlay .start-spacer {
+    flex: 0 0 1.1rem;
+  }
+
+  .start-overlay .start-hangar {
+    margin-bottom: 0.55rem;
+    padding-top: 0.55rem;
+  }
+
+  .start-overlay .btn-primary {
+    height: 3rem;
+  }
+
+  .start-overlay .start-meta {
+    margin-top: 0.4rem;
+  }
+
+  .start-overlay .mt-4.border-t {
+    margin-top: 0.65rem;
+    padding-top: 0.6rem;
+  }
+}
+
+/* Short portrait phones: keep everything reachable without tiny print. */
+@media (max-width: 420px) and (max-height: 700px) {
+  .start-inner {
+    padding-top: 52px;
+    padding-bottom: 14px;
+  }
+
+  .start-overlay .hero-desc {
+    font-size: 0.78rem;
+    line-height: 1.5;
+    margin-top: 0.55rem;
+  }
+
+  .start-overlay .start-spacer {
+    min-height: 12px;
+  }
+
+  .start-overlay .start-hangar {
+    margin-bottom: 0.5rem;
+    padding-top: 0.55rem;
+  }
+
+  .start-overlay .hangar-trait {
+    margin-top: 0.3rem;
+    font-size: 0.56rem;
+  }
+
+  .start-overlay .btn-primary {
+    height: 2.9rem;
+  }
+}
+
+/* Compact HUD for short landscape screens (phones on their side). */
+@media (orientation: landscape) and (max-height: 500px) {
+  .hud-bar {
+    padding: 2.75rem 1rem 1.2rem;
+  }
+}
+
+@media (max-height: 700px) {
+  .comms-toast {
+    top: 136px;
+  }
+}
+
+/* Toast on short landscape sits above the bottom hint so it never covers the
+   sector banner drawn in the playfield. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .comms-toast {
+    top: auto;
+    bottom: 112px;
+  }
+}
+
+/* Six-jet hangar fit: slightly tighter tiles so all six fit every phone width. */
+.hangar-jet {
+  padding: 0.3rem 0.08rem 0.26rem;
+  font-size: 0.42rem;
+  letter-spacing: 0.06em;
+}
+
+.hangar-jet svg {
+  width: 1.3rem;
+  height: 1.3rem;
+}
+
+.hangar-jet-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Thunderstrike dock button gets a charged violet accent when ready. */
+.weapon-btn[aria-label^="Thunderstrike"].is-ready {
+  border-color: rgba(160, 190, 255, 0.8);
+  color: #e6f0ff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 24px -4px rgba(90, 150, 255, 0.85),
+    0 8px 20px -12px rgba(0, 0, 0, 0.95);
+}
+
+.weapon-btn[aria-label^="Thunderstrike"] .weapon-bar > span {
+  background: linear-gradient(90deg, #3f8cff 0%, #dff2ff 100%);
+  box-shadow: 0 0 8px rgba(120, 180, 255, 0.9);
+}
+
+@media (max-width: 420px) {
+  .weapon-btn {
+    width: 2.75rem;
+    padding: 0.26rem 0.16rem 0.55rem;
+  }
+
+  .weapon-key {
+    font-size: 0.74rem;
+  }
+
+  .weapon-name {
+    font-size: 0.36rem;
+    letter-spacing: 0.08em;
+  }
+}
+
+/* ====================================================================== */
+/*                    VECTOR STRIKE menu dressing                         */
+/* ====================================================================== */
+
+.text-strike-a {
+  background: linear-gradient(94deg, #d8fbff 0%, #67e8f9 48%, #818cf8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 22px rgba(103, 232, 249, 0.35));
+}
+
+.text-strike-b {
+  background: linear-gradient(94deg, #fff7dd 0%, #ffd76a 34%, #ffb224 68%, #ff8a3c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 22px rgba(255, 178, 36, 0.4));
+}
+
+.mission-brief {
+  margin-top: 0.9rem;
+  max-width: 26.5rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid rgba(255, 107, 74, 0.38);
+  border-radius: 6px;
+  background: linear-gradient(160deg, rgba(80, 20, 24, 0.34) 0%, rgba(24, 10, 18, 0.55) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.mission-brief-head {
+  font-family: var(--font-mono);
+  font-size: 0.52rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #ff9a7a;
+}
+
+.mission-brief-text {
+  margin-top: 0.35rem;
+  font-size: 0.72rem;
+  line-height: 1.6;
+  color: rgba(232, 240, 255, 0.62);
+}
+
+.hangar-jet-code {
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  color: inherit;
+}
+
+.hangar-jet-sub {
+  font-size: 0.38rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1.05;
+  text-transform: none;
+  opacity: 0.66;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.start-foot {
+  margin-top: 0.9rem;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.48rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(214, 232, 255, 0.3);
+}
+
+@media (orientation: landscape) and (max-height: 600px) {
+  .start-overlay .mission-brief,
+  .start-overlay .start-foot {
+    display: none;
+  }
+}
+
+/* Compact menu for mid-height desktops so the briefing card never scrolls. */
+@media (min-width: 900px) and (max-height: 980px) {
+  .start-overlay .hero-title {
+    margin-top: 0.35rem;
+    font-size: clamp(2.5rem, 6.2cqw, 4.1rem);
+  }
+
+  .start-overlay .hero-desc {
+    margin-top: 0.5rem;
+    font-size: 0.8rem;
+    line-height: 1.5;
+  }
+
+  .mission-brief {
+    margin-top: 0.55rem;
+    padding: 0.5rem 0.65rem;
+  }
+
+  .mission-brief-text {
+    font-size: 0.66rem;
+    line-height: 1.5;
+  }
+
+  .start-overlay .story-link {
+    margin-top: 0.35rem;
+  }
+
+  .start-overlay .start-hangar {
+    margin-bottom: 0.5rem;
+    padding-top: 0.5rem;
+  }
+
+  .start-overlay .btn-primary {
+    height: 3rem;
+  }
+
+  .start-overlay .start-meta {
+    margin-top: 0.35rem;
+  }
+
+  .start-overlay .mt-4.border-t {
+    margin-top: 0.55rem;
+    padding-top: 0.5rem;
+  }
+
+  .start-overlay .start-foot {
+    margin-top: 0.5rem;
+  }
+}
+
+/* Extra compaction for very short desktops (1280x720): hints live in the log. */
+@media (min-width: 900px) and (max-height: 780px) {
+  .start-overlay .hero-title {
+    font-size: clamp(2.1rem, 5.2cqw, 3.2rem);
+  }
+
+  .mission-brief-text {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .start-overlay .mt-4.border-t,
+  .start-overlay .start-foot {
+    display: none;
+  }
+}
+
+/* ====================================================================== */
+/*              Jet-select cards, PAINT row, menu footrow                 */
+/* ====================================================================== */
+
+.hangar-jet {
+  position: relative;
+  align-items: stretch;
+  text-align: left;
+  padding: 0.42rem 0.4rem 0.38rem;
+  gap: 0.14rem;
+}
+
+.hangar-jet svg {
+  width: 1.55rem;
+  height: 1.55rem;
+  align-self: center;
+}
+
+.hangar-jet-code {
+  align-self: center;
+  font-size: 0.66rem;
+}
+
+.hangar-jet-sub {
+  align-self: center;
+  text-align: center;
+}
+
+.hangar-ability {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.22rem;
+  font-size: 0.4rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  opacity: 0.95;
+}
+
+.hangar-ability svg {
+  width: 0.5rem;
+  height: 0.5rem;
+  flex: none;
+  margin-top: 0.05rem;
+  align-self: auto;
+}
+
+.hangar-stats {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  margin-top: 3px;
+}
+
+.stat-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.34rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: rgba(214, 232, 255, 0.45);
+}
+
+.stat-track {
+  flex: 1 1 0%;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.stat-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+}
+
+.hangar-featured {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 1px 4px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #ffe9a8, #f5b921);
+  color: #141002;
+  font-family: var(--font-mono);
+  font-size: 0.32rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.hangar-auto {
+  flex: none;
+  padding: 0.22rem 0.45rem;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(240, 248, 255, 0.85);
+  font-family: var(--font-mono);
+  font-size: 0.44rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hangar-auto.is-on {
+  border-color: rgba(255, 201, 77, 0.8);
+  color: #ffd76a;
+  box-shadow: 0 0 12px rgba(255, 201, 77, 0.35);
+}
+
+.start-footrow {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+@media (min-width: 900px) {
+  .start-footrow {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.menu-card {
+  padding: 0.7rem 0.8rem;
+  border: 1px solid rgba(160, 210, 255, 0.12);
+  border-radius: 4px;
+  background: linear-gradient(160deg, rgba(30, 50, 90, 0.34) 0%, rgba(10, 16, 32, 0.6) 100%);
+}
+
+.menu-card h3 {
+  font-family: var(--font-mono);
+  font-size: 0.52rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #8d9bb9;
+}
+
+@media (max-height: 760px) {
+  .start-footrow {
+    display: none;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 600px) {
+  .start-footrow {
+    display: none;
+  }
+}
+
+/* ------------------------- Ending choice overlay ------------------------ */
+
+.ending-overlay {
+  background:
+    radial-gradient(90% 60% at 50% 0%, rgba(255, 90, 60, 0.1), transparent 70%),
+    linear-gradient(180deg, rgba(5, 8, 18, 0.9) 0%, rgba(3, 5, 11, 0.96) 100%);
+  backdrop-filter: blur(6px);
+}
+
+.ending-choice {
+  display: block;
+  width: 100%;
+  padding: 0.8rem 0.95rem;
+  border: 1px solid rgba(170, 215, 255, 0.2);
+  border-radius: 6px;
+  background: linear-gradient(160deg, rgba(30, 50, 90, 0.4) 0%, rgba(10, 16, 32, 0.65) 100%);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.12s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ending-choice:hover:not(:disabled) {
+  border-color: rgba(255, 201, 77, 0.65);
+  box-shadow: 0 0 26px -8px rgba(255, 201, 77, 0.55);
+  transform: translateY(-1px);
+}
+
+.ending-choice:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ending-choice.is-secret:not(:disabled) {
+  border-color: rgba(255, 90, 122, 0.55);
+  background: linear-gradient(160deg, rgba(90, 20, 34, 0.45) 0%, rgba(16, 8, 18, 0.7) 100%);
+}
+
+.ending-choice-title {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #f4f7ff;
+}
+
+.ending-choice-desc {
+  display: block;
+  margin-top: 0.3rem;
+  font-size: 0.72rem;
+  line-height: 1.55;
+  color: rgba(226, 240, 255, 0.6);
+}
+
+/* Low-hull danger vignette: the canopy edges burn red. */
+.danger-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 90px rgba(255, 40, 30, 0.4),
+    inset 0 0 22px rgba(255, 40, 30, 0.3);
+  animation: vl-danger 0.92s ease-in-out infinite;
+}
+
+@keyframes vl-danger {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .danger-vignette {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+/* Score tick, menu entrance and CTA sheen. */
+.score-pop {
+  display: inline-block;
+  animation: vl-score-pop 0.32s ease;
+}
+
+@keyframes vl-score-pop {
+  0% {
+    transform: scale(1.13);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.start-overlay .start-col > * {
+  animation: vl-rise 0.55s ease both;
+}
+
+.start-overlay .start-col > *:nth-child(2) {
+  animation-delay: 0.05s;
+}
+
+.start-overlay .start-col > *:nth-child(3) {
+  animation-delay: 0.1s;
+}
+
+.start-overlay .start-col > *:nth-child(4) {
+  animation-delay: 0.15s;
+}
+
+@keyframes vl-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.btn-primary {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.4) 48%, transparent 62%);
+  transform: translateX(-130%);
+  animation: vl-sheen 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes vl-sheen {
+  0%,
+  55% {
+    transform: translateX(-130%);
+  }
+  85%,
+  100% {
+    transform: translateX(130%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .score-pop,
+  .start-overlay .start-col > *,
+  .btn-primary::after {
+    animation: none;
+  }
+}
+
+/* Small screens: the hint is short, and stays between the missile column and the speed buttons. */
+@media (max-width: 720px) {
+  .input-hint {
+    bottom: 7.4rem;
+    padding-inline: 4.7rem;
+  }
+
+  .input-hint .input-desktop {
+    display: none;
+  }
+
+  .input-hint .input-touch {
+    display: flex;
+  }
+}
+
+/* Phones on their side: radio messages move up, clear of the jet. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .comms-toast {
+    top: 88px;
+    bottom: auto;
+  }
+
+  .input-hint {
+    bottom: 5.2rem;
+  }
+
+  .input-hint .input-desktop {
+    display: none;
+  }
+
+  .input-hint .input-touch {
+    display: flex;
+  }
+}
+
+/* Narrow windows: the missile row stands between the radar and the special weapons. */
+@media (min-width: 721px) and (max-width: 930px) {
+  .missile-menu {
+    left: 6.6rem;
+    transform: none;
+  }
+
+  .missile-card,
+  .missile-fire {
+    width: 4.2rem;
+    height: 3.8rem;
+  }
+}
+
+/* Low windows: the radio text stays clear of the score and of the crosshair. */
+@media (max-height: 560px) and (min-width: 721px) {
+  .comms-toast:not(.is-inside) {
+    top: 7.4rem;
+  }
+
+  .comms-toast:not(.is-inside) > div {
+    max-width: 30rem;
+    padding: 0.3rem 0.6rem;
+    line-height: 1.4;
+  }
+}
+
+/* CrazyGames edition: small labels are at least 11 pixels high there (vite.config.ts), so they get narrower letters. */
+.crazy .weapon-name {
+  font-family: "Saira Variable", sans-serif;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.crazy .pit-specials span {
+  font-family: "Saira Variable", sans-serif;
+  letter-spacing: -0.01em;
+}

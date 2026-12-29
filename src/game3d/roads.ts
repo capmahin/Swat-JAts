@@ -26,6 +26,23 @@ const slope = (k: number, z: number): number => (roadX(k, z + 2) - roadX(k, z - 
 /** Distance to the nearest road centre line, ignoring its slant. */
 export const roadDistance = (x: number, z: number): number => Math.abs(x - roadX(roadIndex(x), z));
 
+/** A place in the road's own terms: which road, metres to the right of its middle (seen looking towards +z: +x), and its slant there. */
+export function roadPlace(x: number, z: number): { k: number; u: number; s: number } {
+  const k = roadIndex(x);
+  const s = slope(k, z);
+  return { k, u: (x - roadX(k, z)) / Math.hypot(1, s), s };
+}
+
+/** World position of a point on a road. */
+export function roadPoint(k: number, z: number, u: number, out: THREE.Vector3): THREE.Vector3 {
+  const s = slope(k, z);
+  const l = 1 / Math.hypot(1, s);
+  return out.set(roadX(k, z) + u * l, ROAD_Y, z - u * s * l);
+}
+export const roadSlope = slope;
+/** Half the width of the deck with its hard shoulders. */
+export const DECK = HALF + 1.6;
+
 /** Vertex-colored copy of a geometry. */
 export function tint(g: THREE.BufferGeometry, color: string, boost = 1): THREE.BufferGeometry {
   const n = g.index ? g.toNonIndexed() : g;

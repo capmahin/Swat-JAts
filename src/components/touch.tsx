@@ -140,6 +140,10 @@ function Stick({ onSteer, kind }: { onSteer: GameActions["steer"]; kind: CraftKi
             <svg viewBox="0 0 48 48">
               <path d="M24 6a4.500 4.500 0 0 1 4.500 4.500A4.500 4.500 0 0 1 24 15a4.500 4.500 0 0 1-4.500-4.500A4.500 4.500 0 0 1 24 6ZM17.500 16h13l6 8-2.500 2-5-5 1 8h-12l1-8-5 5-2.500-2ZM12 31h24l-3 6-9 4-9-4Z" fill="currentColor" />
             </svg>
+          ) : kind === "bike" ? (
+            <svg viewBox="0 0 48 48">
+              <path d="M24 4a5 5 0 0 1 5 5v2.500a5 5 0 0 1-10 0V9a5 5 0 0 1 5-5ZM17 17.500h14l3 6h7V26h-8.500l-3-3.500L29 31h-10l-1.500-8.500-3 3.500H6v-2.500h8ZM21 32.500h6V41a3 3 0 0 1-6 0Z" fill="currentColor" />
+            </svg>
           ) : kind === "boat" ? (
             <svg viewBox="0 0 48 48">
               <path d="M6 23 42 23 37 32 24 38 11 32ZM15 21 18 14H30L33 21ZM8 11H40V13.500H36L35 21H33L33.5 13.500H14.500L15 21H13L12 13.500H8Z" fill="currentColor" />
@@ -254,7 +258,7 @@ export function TouchPad({ hud, actions, kind = "jet" }: { hud: HudState; action
           type="button"
           className={`pad-btn pad-missile ${load >= 1 || rack.watching ? "is-ready" : ""} ${pad.locked ? "is-locked" : ""}`}
           style={{ ...turn(rack.watching ? 1 : load), "--c": missile.color } as CSSProperties}
-          aria-label={rack.watching ? `Back to the ${kind === "ski" ? "jet ski" : kind}` : `Fire the ${missile.name} missile`}
+          aria-label={rack.watching ? `Back to the ${kind === "ski" ? "jet ski" : kind === "bike" ? "motorbike" : kind}` : `Fire the ${missile.name} missile`}
           {...tap(() => {
             buzz(22);
             actions.fireMissile();

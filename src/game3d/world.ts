@@ -9,11 +9,14 @@ import { Cloudscape, SHADE_FN } from "./cloudscape";
 import { Pool, settled, Sheets } from "./bundle";
 import { detail } from "./detail";
 import { Mirror } from "./mirror";
-import { LAMP_HEAD, lampGeometry, meterUv, railGeometry, roadDistance, roadIndex, roadInTile, Traffic } from "./roads";
+import { lit } from "./lights";
+import type { Bump } from "./riding";
+import { DECK, LAMP_HEAD, lampGeometry, meterUv, railGeometry, ROAD_Y, roadDistance, roadIndex, roadInTile, roadPlace, roadPoint, Traffic } from "./roads";
 import { asphalt, brick, grass, type Pbr, rock, rust, sand, treeAtlas } from "./surfaces";
 import { groundHeight, SEG, TILE, tileHeights } from "./terrain";
 import { Clouds } from "./clouds";
 import { fbm, hash2, waveTile } from "./textures";
+import { cleared, Town } from "./town";
 import { MAX_BEAMS } from "./volumetric";
 import { Horizon } from "./varnish";
 import { Wake, WAKE_FN } from "./wake";
@@ -386,6 +389,17 @@ function pick(g: THREE.BufferGeometry, from: number[] | null, x: number, z: numb
   return out;
 }
 
+/** A trunk or a boulder, for whoever rides into it. `part`: where it stands in its list, as thinned-out woods leave out the last ones. */
+interface Solid {
+  x: number;
+  z: number;
+  r: number;
+  top: number;
+  tree: boolean;
+  part: number;
+}
+const CELL = 20;
+
 interface Lighthouse {
   beam: THREE.Group;
   phase: number;
@@ -427,6 +441,10 @@ export class World {
   private poolsAt = "";
   /** The tile being built, on devices that spread it over several frames. */
   private job: { i: number; j: number; work: Generator<void, Tile | null> } | null = null;
+  /** Everything on wheels: a town along the road, woods and rocks one can hit, a road that mirrors like water. */
+  public riding = false;
+  public town: Town | null = null;
+  private readonly solids = new Map<string, Map<number, Solid[]>>();
   /** Share of the trees and small things drawn, lowered when a phone can't keep up. */
   public lush = 1;
 
@@ -521,7 +539,7 @@ export class World {
     this.u = {
       uZenith: v3(), uHorizon: v3(), uGlow: v3(), uSun: v3(), uSea: v3(), uLight: v3(), uCloud: v3(), uShade: v3(),
       uFog: { value: 0.0004 }, uTime: { value: 0 }, uStars: { value: 0 }, uFlash: { value: 0 }, uRain: { value: 0 }, uSnow: { value: 0 }, uFlakes: { value: 0 }, uLamps: { value: 1 }, uNoise: { value: noise },
-      uMirror: this.mirror.texture, uMirrorM: this.mirror.matrix, uWaves: { value: waveTile() }, uCover: { value: 0.5 }, uRush: v3(), uSky: { value: this.skyTex }, uCloudY: { value: 560 }, uSwell: { value: 1.5 }, uChop: { value: 0 }, uRidge: { value: this.horizon.texture }, ...this.wake.uniforms, ...AIR,
+      uMirror: this.mirror.texture, uMirrorM: this.mirror.matrix, uWaves: { value: waveTile() }, uCover: { value: 0.5 }, uRush: v3(), uSky: { value: this.skyTex }, uCloudY: { value: 560 }, uSwell: { value: 1.5 }, uChop: { value: 0 }, uRidge: { value: this.horizon.texture }, uLevel: { value: 0 }, ...this.wake.uniforms, ...AIR,
     };
     const surf = (this.surf = { rock: rock(), grass: grass(), sand: sand(), asphalt: asphalt(), rust: rust(), brick: brick() });
     scene.fog = this.fog;
@@ -590,7 +608,7 @@ export class World {
               ${WIND.map(([x, z, l, a]) => `wave(vec2(${x.toFixed(3)}, ${z.toFixed(3)}), ${l.toFixed(1)}, uChop * ${a.toFixed(3)}, ${SHARP}, w.xz, far, o, vS, vCrest, vFold);`).join("\n              ")}
             }
             w.xyz += o; vCrest /= max(uSwell, 0.1); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-        fragmentShader: `varying vec3 vW; varying vec2 vS; varying float vCrest, vFold; uniform sampler2D uNoise, uWaves; uniform float uTime, uFlash, uRain, uChop; uniform vec3 uSea, uLight, uHorizon; ${SKY} ${AIR_FN} ${MIRROR_FN} ${SHADE_FN} ${WAKE_FN}
+        fragmentShader: `varying vec3 vW; varying vec2 vS; varying float vCrest, vFold; uniform sampler2D uNoise, uWaves; uniform float uTime, uFlash, uRain, uChop, uLevel; uniform vec3 uSea, uLight, uHorizon; ${SKY} ${AIR_FN} ${MIRROR_FN} ${SHADE_FN} ${WAKE_FN}
           void main(){
             /* With the camera just above the water, a pixel on the horizon can land infinitely far away. */
             vec3 toEye = clamp(cameraPosition - vW, -3e4, 3e4);
@@ -621,7 +639,7 @@ export class World {
             vec3 R = reflect(-V, N); R.y = abs(R.y) + blur * 0.8; R = normalize(R);
             float sp = max(dot(R, uSun), 0.0);
             /* The mirror picture holds the real coast, lamps and jets; choppy or far water falls back to sky. */
-            vec4 mir = mirrorAt(vec3(at.x, 0.0, at.z), N.xz * vec2(0.13, 0.3));
+            vec4 mir = mirrorAt(vec3(at.x, uLevel, at.z), N.xz * vec2(0.13, 0.3));
             vec3 above = mix(skyColor(R), mir.rgb, mir.a * (1.0 - smoothstep(1500.0, 3800.0, dist)));
             /* Light shines green through the tops of the waves. */
             float top = smoothstep(0.45, 0.85, w1.b * 0.3 + w2.b * 0.4 + 0.15 + vCrest * 0.35);
@@ -700,13 +718,13 @@ export class World {
       };
       return m;
     };
-    const soil = (): THREE.MeshStandardMaterial => ground(new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 0.75 }), "land", `
+    const soil = (): THREE.MeshStandardMaterial => lit(ground(new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 0.75 }), "land", `
       { vec3 n0 = normalize(vWn);
         diffuseColor.rgb = mix(vColor, groundAt(n0, vColor.r * 2.0 - 1.0), smoothstep(-1.2, 0.6, vWp.y));
         /* Broken water over the shallows, seen through the surface. */
-        float br = smoothstep(-5.5, -0.8, vWp.y) * (1.0 - step(-0.6, vWp.y)); if (br > 0.0) { float w = texture2D(uNoise, vWp.xz / 37.0 + uTime * 0.012).a, l = sin(vWp.y * 2.6 + uTime * 0.8 + w * 7.0); diffuseColor.rgb += br * smoothstep(0.35, 0.95, l) * smoothstep(0.42, 0.68, w) * 0.75; } }`);
+        float br = smoothstep(-5.5, -0.8, vWp.y) * (1.0 - step(-0.6, vWp.y)); if (br > 0.0) { float w = texture2D(uNoise, vWp.xz / 37.0 + uTime * 0.012).a, l = sin(vWp.y * 2.6 + uTime * 0.8 + w * 7.0); diffuseColor.rgb += br * smoothstep(0.35, 0.95, l) * smoothstep(0.42, 0.68, w) * 0.75; } }`));
     this.land = soil();
-    this.boulder = ground(new THREE.MeshStandardMaterial({ envMapIntensity: 0.75 }), "boulder", "gX = dFdx(vWp); gY = dFdy(vWp); diffuseColor.rgb = rockAt(normalize(vWn)) * 0.95; { float cap = smoothstep(0.35, 0.75, gNormal.y) * smoothstep(0.2, 0.7, uSnow); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.6, 0.68, 0.78), cap); gRough = mix(gRough, 0.62, cap); }");
+    this.boulder = lit(ground(new THREE.MeshStandardMaterial({ envMapIntensity: 0.75 }), "boulder", "gX = dFdx(vWp); gY = dFdy(vWp); diffuseColor.rgb = rockAt(normalize(vWn)) * 0.95; { float cap = smoothstep(0.35, 0.75, gNormal.y) * smoothstep(0.2, 0.7, uSnow); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.6, 0.68, 0.78), cap); gRough = mix(gRough, 0.62, cap); }"));
     const stone = new THREE.IcosahedronGeometry(1, detail.phone ? 1 : 2);
     const sp = stone.getAttribute("position");
     for (let i = 0; i < sp.count; i += 1) {
@@ -739,6 +757,8 @@ export class World {
         .replace("#include <map_fragment>", "#include <map_fragment>\n { float lit = dot(diffuseColor.rgb, vec3(0.33)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.7, 0.8), smoothstep(0.35, 0.95, vTop + lit * 1.6) * smoothstep(0.3, 1.0, uSnow) * 0.7); }\n diffuseColor.a = min(1.0, diffuseColor.a * (1.0 + length(vViewPosition) / 260.0));");
       sh.fragmentShader = softSky(sh.fragmentShader);
     };
+    this.treeMat.customProgramCacheKey = () => "tree";
+    lit(this.treeMat);
     this.spruceGeo = this.makeTree([[0, 0, 0.5, 1, 11.5, 23]], [[0.5, 0, 1, 0.5, 9.5, 6.5], [0.5, 0, 1, 0.5, 6, 12]]);
     this.bushGeo = this.makeTree([[0.5, 0.5, 1, 1, 6.5, 4.6]], [[0.54, 0.54, 0.96, 0.9, 5.4, 2.6]], 3);
     this.leafGeo = this.makeTree([[0.5, 0.5, 1, 1, 13, 13]], [[0.54, 0.54, 0.96, 0.9, 9.5, 11.2]], 4);
@@ -749,7 +769,7 @@ export class World {
     }
 
     const std = (p: Pbr, o: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial =>
-      new THREE.MeshStandardMaterial({ map: p.map, normalMap: p.normal, roughnessMap: p.orm, metalnessMap: p.orm, roughness: 1, metalness: 1, ...o });
+      lit(new THREE.MeshStandardMaterial({ map: p.map, normalMap: p.normal, roughnessMap: p.orm, metalnessMap: p.orm, roughness: 1, metalness: 1, ...o }));
     this.brick = std(surf.brick, { normalScale: new THREE.Vector2(1.2, 1.2) });
     this.houseMat = std(surf.brick, { color: "#d8cdc2" });
     this.steel = std(surf.rust, { side: THREE.DoubleSide });
@@ -782,12 +802,22 @@ export class World {
     this.roadMat = new THREE.MeshStandardMaterial({ metalness: 0 });
     this.roadMat.customProgramCacheKey = () => "road";
     this.roadMat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { uNoise: this.u.uNoise, uRain: this.u.uRain, uSnow: this.u.uSnow, uLamps: this.u.uLamps, uTime: this.u.uTime, uMirror: this.u.uMirror, uMirrorM: this.u.uMirrorM, tRoad: { value: surf.asphalt.map }, tRoadN: { value: surf.asphalt.packed } });
+      Object.assign(sh.uniforms, { uNoise: this.u.uNoise, uRain: this.u.uRain, uSnow: this.u.uSnow, uLamps: this.u.uLamps, uTime: this.u.uTime, uLevel: this.u.uLevel, uMirror: this.u.uMirror, uMirrorM: this.u.uMirrorM, tRoad: { value: surf.asphalt.map }, tRoadN: { value: surf.asphalt.packed } });
       sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vWp, vWn; varying vec2 vRoad;").replace("#include <begin_vertex>", `${WORLD_VERT}\nvRoad = uv;`).replace("#include <uv_vertex>", "#include <uv_vertex>");
       sh.fragmentShader = sh.fragmentShader
         .replace("#include <common>", `#include <common>
-          varying vec3 vWp, vWn; varying vec2 vRoad; uniform sampler2D uNoise, tRoad, tRoadN; uniform float uRain, uSnow, uLamps, uTime; ${MIRROR_FN}
-          float rPud, rWet; vec4 rN;`)
+          varying vec3 vWp, vWn; varying vec2 vRoad; uniform sampler2D uNoise, tRoad, tRoadN; uniform float uRain, uSnow, uLamps, uTime, uLevel; ${MIRROR_FN}
+          float rPud, rWet; vec4 rN;
+          /* Rings that falling drops push into the water: a drop in every cell, each at its own moment. */
+          vec2 ringAt(vec2 p){
+            vec2 sum = vec2(0.0);
+            for (int i = 0; i < ${detail.phone ? 1 : 3}; i++) {
+              vec2 q = p * (1.7 + float(i) * 0.9) + float(i) * 7.3, id = floor(q); vec3 h = fract(sin(vec3(dot(id, vec2(127.1, 311.7)), dot(id, vec2(269.5, 183.3)), dot(id, vec2(419.2, 371.9)))) * 43758.5453);
+              float t = fract(uTime * 1.5 + h.z); vec2 d = fract(q) - 0.3 - h.xy * 0.4; float r = length(d), w = r - t * 0.42;
+              sum += d / max(r, 0.01) * sin(w * 62.0) * exp(-abs(w) * 26.0) * (1.0 - t) * step(h.x, uRain * 1.3);
+            }
+            return sum;
+          }`)
         .replace("#include <color_fragment>", `
           { vec3 t = texture2D(tRoad, vWp.xz / 9.0).rgb; rN = texture2D(tRoadN, vWp.xz / 9.0);
             float n = texture2D(uNoise, vWp.xz / 74.0).b, m = texture2D(uNoise, vWp.zx / 19.0).b;
@@ -807,6 +837,7 @@ export class World {
         .replace("#include <roughnessmap_fragment>", "float roughnessFactor = mix(mix(rN.b, 0.34, rWet), 0.05, rPud);")
         .replace("#include <normal_fragment_maps>", `
           vec2 rip = (texture2D(uNoise, vWp.xz / 5.0 + uTime * vec2(0.05, 0.03)).rg - 0.5) * 0.1 * uRain;
+          if (uLevel > 0.0 && uRain > 0.02) { float d = length(vWp - cameraPosition); if (d < 34.0) rip += ringAt(vWp.xz) * 0.3 * (1.0 - d / 34.0) * (0.35 + 0.65 * rPud); }
           vec3 wnr = normalize(vec3((rN.x - 0.5) * 0.5 * (1.0 - rPud) + rip.x, 1.0, (rN.y - 0.5) * 0.5 * (1.0 - rPud) + rip.y));
           normal = normalize((viewMatrix * vec4(wnr, 0.0)).xyz);`)
         .replace("#include <emissivemap_fragment>", `
@@ -819,11 +850,18 @@ export class World {
           vec3 rd = normalize(vWp - cameraPosition);
           /* The road lies above the mirror plane, so follow the bounced ray to about lamp height and look that point up. */
           vec3 rp = vWp + vec3(rd.x, abs(rd.y), rd.z) * clamp(4.0 / max(-rd.y, 0.02), 6.0, 400.0);
-          vec4 mr = mirrorAt(rp, wnr.xz * vec2(0.05, 0.1));
-          float fr = 0.14 + 0.86 * pow(1.0 - clamp(-rd.y, 0.0, 1.0), 2.4);
+          vec4 mr; float fr = 0.14 + 0.86 * pow(1.0 - clamp(-rd.y, 0.0, 1.0), 2.4);
+          if (uLevel > 0.0) {
+            /* For the riders the mirror lies in the road itself. Rough wet stone draws every light out into a long streak; a puddle shows it whole. */
+            float far = length(vWp - cameraPosition), soft = (1.0 - rPud) * (0.05 + 0.32 / (1.0 + far * 0.12)), j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+            vec2 bend = wnr.xz * mix(vec2(0.1, 0.24), vec2(0.03, 0.06), rPud) / (1.0 + far * 0.05); mr = vec4(0.0);
+            for (int i = 0; i < ${detail.phone ? 3 : 7}; i++) { float t = (float(i) + 0.5 + j) / ${detail.phone ? "3.0" : "7.0"} - 0.35; mr += mirrorAt(vec3(vWp.x, uLevel, vWp.z), bend + vec2(0.0, t * soft)); }
+            mr /= ${detail.phone ? "3.0" : "7.0"}; fr = 0.05 + 0.95 * pow(1.0 - clamp(-rd.y, 0.0, 1.0), 3.4);
+          } else mr = mirrorAt(rp, wnr.xz * vec2(0.05, 0.1));
           outgoingLight = mix(outgoingLight, mr.rgb, mr.a * fr * mix((0.4 + uRain * 0.35) * rWet, 1.0, rPud));
           #include <opaque_fragment>`);
     };
+    lit(this.roadMat, true);
     this.hazeMat = new THREE.ShaderMaterial({
       uniforms: this.u, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
       vertexShader: `varying float vH; varying vec3 vN, vV; void main(){ vH = uv.y; vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0); vN = normalMatrix * mat3(instanceMatrix) * normal; vV = -mv.xyz; gl_Position = projectionMatrix * mv; }`,
@@ -852,9 +890,9 @@ export class World {
         }`,
     });
     if (detail.phone) {
-      const beam = this.steel.clone();
+      const beam = lit(this.steel.clone());
       // Painted copies need a shader of their own, and a material that changes between two of them is slow.
-      const painted = this.steel.clone();
+      const painted = lit(this.steel.clone());
       const rim = SEG * 2;
       this.far = new Sheets(settled(soil()), 121, (SEG / 2 + 1) ** 2 + rim * 2, (SEG / 2) ** 2 * 6 + rim * 12);
       this.roads = new Sheets(settled(this.roadMat), 80, 480, 0);
@@ -1064,9 +1102,9 @@ export class World {
         if (y < -1.5) continue;
         const slope = Math.abs(at(Math.min(TILE, x + 12), z) - y) + Math.abs(at(x, Math.min(TILE, z + 12)) - y);
         const road = roadDistance(ox + x, oz + z);
-        if (road < 21) continue;
+        if (road < 21 || (this.riding && road < 130 && cleared(ox + x, oz + z))) continue;
         const pick = hash2(k, seed, 7);
-        if (!light && k < 1100 && y > 2.5 && y < 26 && slope < 7 && road > 60) light = new THREE.Vector3(x, y - 1, z);
+        if (!light && !(this.riding && road < 400) && k < 1100 && y > 2.5 && y < 26 && slope < 7 && road > 60) light = new THREE.Vector3(x, y - 1, z);
         if (pick < (slope > 13 ? 0.12 : y < 5 ? 0.1 : 0.012)) {
           const s = 1 + hash2(k, seed, 8) ** 4 * 7;
           place(rocks, x, y - s * 0.12, z, k, s, s * (0.7 + hash2(k, seed, 9) * 0.6), s);
@@ -1099,7 +1137,7 @@ export class World {
         if (y < 2.6 || y > 270) continue;
         const wood = fbm((ox + x) / 230, (oz + z) / 230, 2, 77);
         if (Math.abs(wood - 0.46) * 5 + hash2(k, seed, 23) * 0.6 > 0.95) continue;
-        if (Math.abs(at(Math.min(TILE, x + 12), z) - y) + Math.abs(at(x, Math.min(TILE, z + 12)) - y) > 17 || roadDistance(ox + x, oz + z) < 17) continue;
+        if (Math.abs(at(Math.min(TILE, x + 12), z) - y) + Math.abs(at(x, Math.min(TILE, z + 12)) - y) > 17 || roadDistance(ox + x, oz + z) < 17 || (this.riding && cleared(ox + x, oz + z))) continue;
         const s = 0.5 + hash2(k, seed, 24) ** 2 * 0.9;
         place(bushes, x, y - 0.4, z, k, s * (0.8 + hash2(k, seed, 25) * 0.5), s, s);
       }
@@ -1135,6 +1173,7 @@ export class World {
     }
     yield;
     rocks.sort((a, b) => b.elements[5] - a.elements[5]);
+    if (this.riding) this.solids.set(key, this.harden(spruce, leafy, rocks, ox, oz));
     for (const m of [scatter(rocks, this.boulderGeo, this.boulder), scatter(bushes, this.bushGeo, this.treeMat, 0.5)]) {
       if (!m) continue;
       m.userData.sorted = true;
@@ -1174,7 +1213,9 @@ export class World {
       else scatter(way.lamps, this.streetGeo, this.streetMat);
       const haze = scatter(way.lamps, this.hazeGeo, this.hazeMat);
       if (haze) haze.renderOrder = 3;
-      for (const m of [scatter(way.rails, this.railGeo, this.steel), scatter(way.lamps, this.postGeo, this.steel), haze]) if (m) fine.push(m);
+      // On land the riders may leave the road; rails stand only where it is a bridge.
+      const rails = !this.riding ? way.rails : way.rails.filter(({ elements: e }) => groundHeight(ox + e[12] + Math.sign(roadPlace(ox + e[12], oz + e[14]).u) * 8, oz + e[14]) <= 7);
+      for (const m of [scatter(rails, this.railGeo, this.steel), scatter(way.lamps, this.postGeo, this.steel), haze]) if (m) fine.push(m);
     }
 
     let lamp: Lighthouse | null = null;
@@ -1218,7 +1259,105 @@ export class World {
     return { group, lamp, fine, forests, built, flat, piers, ground, near: g, coarse, woods, slots, key, cx: ox + TILE / 2, cz: oz + TILE / 2 };
   }
 
+  /** Sorts trunks and boulders into a grid of small cells. */
+  private harden(spruce: THREE.Matrix4[], leafy: THREE.Matrix4[], rocks: THREE.Matrix4[], ox: number, oz: number): Map<number, Solid[]> {
+    const grid = new Map<number, Solid[]>();
+    const put = (list: THREE.Matrix4[], tree: boolean): void => list.forEach(({ elements: e }, i) => {
+      const s = Math.hypot(e[0], e[1], e[2]);
+      const high = Math.hypot(e[4], e[5], e[6]);
+      // Stones no higher than a wheel are just rolled over.
+      if (!tree && high < 1.25) return;
+      const r = tree ? 0.34 * s : 0.84 * s;
+      const o: Solid = { x: ox + e[12], z: oz + e[14], r, top: e[13] + (tree ? 18 : 0.62) * high, tree, part: tree ? i / list.length : 0 };
+      const reach = r + 0.6;
+      for (let a = Math.floor((o.x - reach) / CELL); a <= Math.floor((o.x + reach) / CELL); a += 1) for (let b = Math.floor((o.z - reach) / CELL); b <= Math.floor((o.z + reach) / CELL); b += 1) {
+        const k = a * 65536 + b;
+        const cell = grid.get(k);
+        if (cell) cell.push(o);
+        else grid.set(k, [o]);
+      }
+    });
+    put(spruce, true);
+    put(leafy, true);
+    put(rocks, false);
+    return grid;
+  }
+
+  /** What a wheel at this place runs into: a house, a lamp post, a tree or a boulder. */
+  public touch(x: number, z: number, y: number, r: number): Bump | null {
+    const wall = this.town?.touch(x, z, y, r);
+    if (wall) return wall;
+    const round = (cx: number, cz: number, cr: number, kind: Bump["kind"]): Bump | null => {
+      const [dx, dz] = [x - cx, z - cz];
+      const d = Math.hypot(dx, dz);
+      return d >= cr + r ? null : { nx: d > 0.001 ? dx / d : 1, nz: d > 0.001 ? dz / d : 0, deep: cr + r - d, kind, vx: 0, vz: 0 };
+    };
+    const at = roadPlace(x, z);
+    if (Math.abs(at.u) > 8.5 && Math.abs(at.u) < 12 && y < ROAD_Y + 9 && y > ROAD_Y - 3) {
+      // Lamps stand every fifty metres, on one side and then on the other.
+      const n = Math.round(z / 50);
+      const p = roadPoint(at.k, n * 50, (n % 2 === 0 ? 1 : -1) * (DECK - 0.4), this.at);
+      const hit = round(p.x, p.z, 0.16, "post");
+      if (hit) return hit;
+    }
+    const cell = this.solids.get(`${Math.floor(x / TILE)},${Math.floor(z / TILE)}`)?.get(Math.floor(x / CELL) * 65536 + Math.floor(z / CELL));
+    if (cell) for (const o of cell) {
+      if (y > o.top || o.part > this.lush) continue;
+      const hit = round(o.x, o.z, o.r, o.tree ? "tree" : "rock");
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  /** The lamp heads next to a place on the road. */
+  public lampsNear(x: number, z: number, show: (at: THREE.Vector3) => void): void {
+    const k = roadIndex(x);
+    const n = Math.round(z / 50);
+    for (const i of [n, n - 1, n + 1]) {
+      roadPoint(k, i * 50, (i % 2 === 0 ? 1 : -1) * (DECK - 0.4 - 3.3), this.at);
+      show(this.at.setY(ROAD_Y + LAMP_HEAD.y));
+    }
+  }
+
+  /** Changes between the world of the riders and that of everything that flies or floats. All land is built again. */
+  /** The town's builder, before anybody rides there. */
+  public found(): void {
+    if (this.town) return;
+    this.town = new Town(this.u, this.surf.brick.map);
+    this.group.add(this.town.group);
+  }
+
+  public ride(on: boolean): void {
+    if (on === this.riding) return;
+    if (this.job) {
+      // Finished first, or half of it would stay behind in the shared drawing jobs.
+      let step = this.job.work.next();
+      while (!step.done) step = this.job.work.next();
+      if (step.value) this.dropTile(step.value);
+      this.job = null;
+    }
+    for (const t of this.tiles.values()) if (t) this.dropTile(t);
+    this.tiles.clear();
+    this.solids.clear();
+    this.queue = [];
+    this.center = "";
+    this.riding = on;
+    if (on) this.found();
+    if (this.town) {
+      this.town.on = this.town.group.visible = on;
+      if (!on) this.town.clear();
+    }
+    this.traffic.group.visible = !on;
+    this.mirror.level = on ? ROAD_Y : 0;
+    this.u.uLevel.value = this.mirror.level;
+    // A bike is small: its shadow gets all the points there are.
+    const half = on ? 11 : 16;
+    Object.assign(this.sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half });
+    this.sun.shadow.camera.updateProjectionMatrix();
+  }
+
   private dropTile(t: Tile): void {
+    this.solids.delete(t.key);
     this.group.remove(t.group);
     t.near.dispose();
     t.coarse?.dispose();
@@ -1373,7 +1512,8 @@ export class World {
     this.u.uFog.value = l.fog;
     this.u.uStars.value = l.stars;
     this.u.uRain.value = l.rain;
-    this.u.uSnow.value = l.snow;
+    // A rider sees the ground from so near that snow must lie in the valleys too.
+    this.u.uSnow.value = l.snow > 0.9 && this.riding ? 1.3 : l.snow;
     this.u.uFlakes.value = l.flakes;
     this.u.uCover.value = l.cover;
     this.u.uCloudY.value = l.cloudY;
@@ -1431,16 +1571,18 @@ export class World {
     this.seabed.position.set(eye.x, -61, eye.z);
     this.sun.target.position.copy(focus);
     this.sun.position.copy(focus).addScaledVector(this.u.uSun.value as THREE.Vector3, 80);
-    this.traffic.update(time, focus.x, focus.z);
+    if (!this.riding) this.traffic.update(time, focus.x, focus.z);
     if (this.pools) {
       for (const p of Object.values(this.pools)) p.settle(eye.x, eye.z, this.poolsAt !== this.center);
       this.poolsAt = this.center;
     }
+    // Between houses and hills nobody sees far: on phones the simpler land begins sooner for a rider.
+    const near = this.riding && detail.phone ? 1.7 : 1;
     for (const t of this.tiles.values()) {
       if (!t) continue;
       if (t.lamp) t.lamp.beam.rotation.y = time * 0.5 + t.lamp.phase;
       // With fewer things to draw, their distances shrink as well.
-      const d = Math.max(Math.abs(t.cx - eye.x), Math.abs(t.cz - eye.z)) / (0.4 + 0.6 * this.lush);
+      const d = Math.max(Math.abs(t.cx - eye.x), Math.abs(t.cz - eye.z)) * near / (0.4 + 0.6 * this.lush);
       for (const o of t.fine) {
         o.visible = d < detail.fine;
         // Rocks are sorted by size: far away only the big ones matter.
@@ -1475,7 +1617,7 @@ export class World {
 
   /** Draws the mirrored world. Surfaces that lie in the mirror are left out. */
   public reflect(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, hide: readonly THREE.Object3D[]): void {
-    const off: THREE.Object3D[] = [this.ocean, this.seabed, this.rain, this.snow, this.vapour.layer, ...(this.roads && this.beams ? [this.roads.mesh, this.beams.mesh] : []), ...hide].filter((o) => o.visible);
+    const off: THREE.Object3D[] = [this.ocean, this.seabed, this.rain, this.snow, this.vapour.layer, ...(this.roads && this.beams ? [this.roads.mesh, this.beams.mesh] : []), ...(this.riding && this.town ? this.town.far(camera.position, detail.phone ? 150 : 420) : []), ...hide].filter((o) => o.visible);
     const cones: THREE.Object3D[] = [];
     const eye = camera.position;
     for (const t of this.tiles.values()) {
@@ -1547,6 +1689,7 @@ export class World {
       if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
     });
     this.traffic.dispose();
+    this.town?.dispose();
     this.clouds.dispose();
     this.vapour.dispose();
     this.skyTex.dispose();

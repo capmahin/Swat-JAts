@@ -310,24 +310,24 @@ vec3 traceBoat(vec3 o, vec3 d, vec3 world, vec3 w){
 vec3 vary(vec3 a, vec3 b, float t){ return mix(a, b, clamp(t, 0.0, 1.0)); }`;
 
 /** Puts the box shape, the wood or paint, and the traced coat of varnish into a standard material. */
-export function lacquer(m: THREE.MeshStandardMaterial, key: string, o: { u: Record<string, THREE.IUniform>; form: THREE.IUniform<number>; paint: THREE.Color; hide: THREE.Color; coat: number; body?: string; art?: number; extra?: Record<string, THREE.IUniform>; cast: Record<string, THREE.IUniform> }): THREE.MeshStandardMaterial {
+export function lacquer(m: THREE.MeshStandardMaterial, key: string, o: { u: Record<string, THREE.IUniform>; form: THREE.IUniform<number>; paint: THREE.Color; hide: THREE.Color; coat: number; body?: string; art?: number; extra?: Record<string, THREE.IUniform>; cast: Record<string, THREE.IUniform>; kit?: string }): THREE.MeshStandardMaterial {
   m.customProgramCacheKey = () => `boat-${key}-${o.art ?? 0}`;
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, o.u, { uForm: o.form, uPaint: { value: o.paint }, uHide: { value: o.hide } }, o.cast, o.extra);
     s.vertexShader = s.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute vec3 aBox; attribute float aWeight; uniform float uForm; varying vec3 vObj, vWorld, vBox; varying float vRim;")
-      .replace("#include <begin_vertex>", `vec3 transformed = mix(aBox, position, uForm); vObj = position; vBox = aBox; vRim = aWeight; vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+      .replace("#include <common>", `#include <common>\n${o.kit ? "attribute vec3 aFly; attribute vec2 aTag;" : "attribute vec3 aBox; attribute float aWeight;"} uniform float uForm; varying vec3 vObj, vWorld, vBox; varying float vRim;`)
+      .replace("#include <begin_vertex>", o.kit ? `${o.kit} vObj = position; vBox = position; vRim = 0.0; vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;` : `vec3 transformed = mix(aBox, position, uForm); vObj = position; vBox = aBox; vRim = aWeight; vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
     s.fragmentShader = s.fragmentShader
       .replace("#include <common>", `#include <common>\n${TRACE_FN}\n${GLOSS}\n${o.extra ? "uniform vec3 uStripe, uEdge, uLip; uniform vec4 uSweep; uniform vec2 uLine; uniform float uDeck;" : ""}\n${artwork(o.art ?? 0)}`)
-      .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\nif (uForm < 0.985) normal = normalize(mix(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normal, smoothstep(0.6, 1.0, uForm)));\nvec3 coatN = normal;")
+      .replace("#include <normal_fragment_begin>", o.kit ? "#include <normal_fragment_begin>\nvec3 coatN = normal;" : "#include <normal_fragment_begin>\nif (uForm < 0.985) normal = normalize(mix(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normal, smoothstep(0.6, 1.0, uForm)));\nvec3 coatN = normal;")
       .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>\n${o.body ?? ""}\n${o.art ? WEAR_ART : ""}`)
       .replace("#include <opaque_fragment>", `{
         vec3 w = normalize(vWorld - cameraPosition), n = inverseTransformDirection(coatN, viewMatrix), r = reflect(w, n);
         float f = 0.055 + 0.945 * pow(1.0 - clamp(dot(-w, n), 0.0, 1.0), 5.0);
         vec3 seen = min(traceBoat(vObj + (vec4(n, 0.0) * modelMatrix).xyz * 0.02, (vec4(r, 0.0) * modelMatrix).xyz, vWorld, r), vec3(26.0));
         outgoingLight = mix(outgoingLight, seen, f * ${o.coat.toFixed(2)});
-        /* While it is still a stack of boxes, its edges glow. */
-        if (uForm < 0.995) { float ex = abs(vBox.x) - uCrate.x, line = min(abs(fract((vBox.z - uFrom) / uCrate.w + 0.5) - 0.5) * uCrate.w, min(max(abs(ex), min(abs(vBox.y - uCrate.z), abs(vBox.y - uCrate.y))), 9.0)); outgoingLight += vec3(3.4, 1.9, 0.5) * (1.0 - smoothstep(0.02, 0.07, line)) * (1.0 - smoothstep(0.75, 1.0, uForm)); }
+        ${o.kit ? "" : `/* While it is still a stack of boxes, its edges glow. */
+        if (uForm < 0.995) { float ex = abs(vBox.x) - uCrate.x, line = min(abs(fract((vBox.z - uFrom) / uCrate.w + 0.5) - 0.5) * uCrate.w, min(max(abs(ex), min(abs(vBox.y - uCrate.z), abs(vBox.y - uCrate.y))), 9.0)); outgoingLight += vec3(3.4, 1.9, 0.5) * (1.0 - smoothstep(0.02, 0.07, line)) * (1.0 - smoothstep(0.75, 1.0, uForm)); }`}
       }\n#include <opaque_fragment>`);
   };
   return m;

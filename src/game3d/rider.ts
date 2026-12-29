@@ -69,6 +69,9 @@ export interface Motion {
   pitch: number;
   roll: number;
   time: number;
+  /** Motorbikes: how far the bar is turned, and 1 with a foot on the ground. */
+  bar?: number;
+  dab?: number;
 }
 
 /** What a face is made of. */
@@ -557,7 +560,9 @@ export class Rider {
     const [hipAt, chestAt, headAt, a, c, hint, b] = this.at;
     const [q0, q1, q2, held, q, k] = this.turns;
     const hip = T.y.set(...seat.hip).clone();
-    hipAt.copy(hip).add(c.set(lean * 0.055 * free * S, rise * S, (0.02 * fold + 0.012 * m.burn) * S));
+    // On a motorbike they hang off into the bend and push the inner knee out.
+    const bike = m.bar !== undefined;
+    hipAt.copy(hip).add(c.set(lean * (bike ? 0.12 : 0.055) * free * S, rise * S, (0.02 * fold + 0.012 * m.burn) * S));
     q0.setFromEuler(this.e.set(-fold * 0.25, -lean * 0.1 * free, -lean * (0.03 + 0.16 * free), "YXZ"));
     chestAt.copy(chest).sub(hip).applyQuaternion(q0).add(hipAt);
     // A deep breath is all that moves at rest.
@@ -572,7 +577,7 @@ export class Rider {
 
     const pivot = this.helm && !seat.mate ? this.helm : null;
     held.identity();
-    if (pivot) held.setFromAxisAngle(a.set(...pivot.axis), (this.turned = -lean * pivot.swing));
+    if (pivot) held.setFromAxisAngle(a.set(...pivot.axis), (this.turned = -(m.bar ?? lean) * pivot.swing));
     armList.forEach((arm, i) => {
       const bone = i === 0 ? BONE.armR : BONE.armL;
       a.copy(arm.a).sub(chest).applyQuaternion(q1).add(chestAt);
@@ -595,8 +600,19 @@ export class Rider {
       a.copy(leg.a).sub(hip).applyQuaternion(q0).add(hipAt);
       hint.copy(leg.b);
       hint.x += lean * 0.03 * free * S;
-      this.bend(leg, a, c.copy(leg.c), hint, bone, q, k);
-      this.bones.put(bone + 2, q.identity(), leg.c, leg.c);
+      c.copy(leg.c);
+      if (bike) {
+        const inner = Math.max(0, i === 0 ? lean : -lean) * free;
+        hint.x += (i === 0 ? 1 : -1) * inner * 0.3 * S;
+        hint.y -= inner * 0.1 * S;
+        // The left boot stands on the road while the bike waits.
+        if (i === 1 && m.dab) {
+          c.lerp(b.set(seat.hip[0] - 0.36 * S, 0.075 * S, seat.hip[2] - 0.12 * S), m.dab);
+          hint.lerp(b.set(seat.hip[0] - 0.42 * S, seat.hip[1] * 0.6, seat.hip[2] - 0.5 * S), m.dab);
+        }
+      }
+      this.bend(leg, a, c, hint, bone, q, k);
+      this.bones.put(bone + 2, bike && i === 1 && m.dab ? q.setFromEuler(this.e.set(-seat.sole * m.dab, 0, 0)) : q.identity(), leg.c, c);
     });
   }
 

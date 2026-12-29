@@ -29,6 +29,11 @@ export type SfxName =
   | "ghost"
   | "storm"
   | "splash"
+  | "horn"
+  | "hornLong"
+  | "crash"
+  | "shift"
+  | "gate"
   | "start"
   | "ui";
 
@@ -85,6 +90,12 @@ interface Amb {
   fans: OscillatorNode[];
   rain: GainNode;
   motor: GainNode;
+  pipe: GainNode;
+  pipeTone: BiquadFilterNode;
+  beat: Array<{ o: OscillatorNode; k: number }>;
+  breath: GainNode;
+  squeal: GainNode;
+  siren: GainNode;
 }
 
 /** One layer of recorded-style noise, shaped over time. */
@@ -127,6 +138,9 @@ export class Sfx {
   private pitch = 1;
   private burn = 0;
   private motorOn = 0;
+  private engine: { turns: number; pull: number; slide: number } | null = null;
+  private piped = false;
+  private sirenOn = 0;
   private wet = 0;
   /** Distance of the sound being played, in metres. Far sounds are quieter, duller and later. */
   private away = 0;
@@ -669,6 +683,29 @@ export class Sfx {
         this.layer({ buf: this.noiseBuf, dur: 0.9, gain: 0.5, f: [2600 * p, 420], attack: 0.006, pan, wet: 0.2 });
         this.layer({ buf: this.noiseBuf, dur: 1.3, gain: 0.16, f: [6200, 2400], kind: "highpass", attack: 0.16, when: 0.08, pan, wet: 0.25 });
         break;
+      case "horn":
+      case "hornLong": {
+        // Two notes a third apart, as every car horn has them.
+        const d = name === "horn" ? 0.26 : 0.85;
+        for (const f of [415, 523]) this.tone("sawtooth", f * p, f * p * 0.985, d, 0.055, 0, pan, true);
+        this.tone("square", 415 * p, 412 * p, d, 0.018, 0, pan, true);
+        break;
+      }
+      case "crash":
+        // Sheet metal, then glass raining on the road.
+        this.layer({ buf: this.noiseBuf, dur: 0.1, gain: 0.8, f: [4600 * p, 500], attack: 0.0015, pan, wet: 0.15 });
+        this.layer({ buf: this.crackleBuf, dur: 0.5, gain: 0.95, f: [2300 * p, 190], rate: [0.8, 0.45], attack: 0.002, pan, wet: 0.22 });
+        this.tone("sine", 92 * p, 38, 0.26, 0.5, 0, pan);
+        for (let i = 0; i < 6; i += 1) this.tone("triangle", 2300 + Math.random() * 3400, 1900 + Math.random() * 2400, 0.06 + Math.random() * 0.08, 0.012, 0.05 + Math.random() * 0.4, pan);
+        break;
+      case "shift":
+        this.tone("sine", 150 * p, 70, 0.06, 0.16, 0, pan);
+        this.layer({ buf: this.crackleBuf, dur: 0.07, gain: 0.3, f: [2400, 500], attack: 0.002, pan });
+        break;
+      case "gate":
+        this.tone("sine", 780 * p, 790 * p, 0.12, 0.05, 0, pan);
+        this.tone("sine", 1170 * p, 1180 * p, 0.24, 0.05, 0.08, pan);
+        break;
       case "start":
         this.tone("triangle", 330, 440, 0.12, 0.05, 0, pan);
         this.tone("triangle", 440, 660, 0.14, 0.05, 0.1, pan);
@@ -752,6 +789,41 @@ export class Sfx {
       sources.push(o);
       return o;
     });
+    // The engine of a motorbike: the beat of its cylinders with everything above it, through one exhaust.
+    const pipe = gain();
+    const pipeTone = filter("lowpass", 900, 1.6, pipe);
+    const beat = ([["sawtooth", 1, 0.5], ["sawtooth", 0.5, 0.42], ["square", 0.25, 0.2], ["sawtooth", 2.01, 0.13]] as const).map(([type, k, amount]) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = type;
+      o.frequency.value = 60 * k;
+      g.gain.value = amount;
+      o.connect(g);
+      g.connect(pipeTone);
+      o.start();
+      sources.push(o);
+      return { o, k };
+    });
+    const breath = gain();
+    noise(this.crackleBuf, 0.9, filter("bandpass", 1500, 0.7, breath));
+    // Rubber dragged over asphalt sings.
+    const squeal = gain();
+    noise(this.noiseBuf, 0.8, filter("bandpass", 1050, 9, squeal));
+    noise(this.noiseBuf, 1, filter("bandpass", 1580, 12, squeal));
+    const siren = gain();
+    const wail = ctx.createOscillator();
+    wail.type = "sawtooth";
+    wail.frequency.value = 900;
+    wail.connect(filter("lowpass", 2100, 0.7, siren));
+    const sway = ctx.createOscillator();
+    sway.frequency.value = 0.55;
+    const deep = ctx.createGain();
+    deep.gain.value = 330;
+    sway.connect(deep);
+    deep.connect(wail.frequency);
+    wail.start();
+    sway.start();
+    sources.push(wail, sway);
     // Turbulence: the wind and the roar are never quite steady.
     for (const [f, amount, to] of [[0.13, 260, windTone.frequency], [0.31, 140, roarTone.frequency]] as const) {
       const lfo = ctx.createOscillator();
@@ -763,7 +835,7 @@ export class Sfx {
       lfo.start();
       sources.push(lfo);
     }
-    this.amb = { bus, sources, rumble, roar, roarTone, crackle, wind, windTone, whine, fans, rain, motor };
+    this.amb = { bus, sources, rumble, roar, roarTone, crackle, wind, windTone, whine, fans, rain, motor, pipe, pipeTone, beat, breath, squeal, siren };
     this.mixAmbience();
   }
 
@@ -788,6 +860,17 @@ export class Sfx {
     this.mixAmbience();
   }
 
+  /** The engine of a motorbike: turns 0 to 1, how hard it pulls, how much the tyres slide. Null for every other craft. */
+  public setEngine(v: { turns: number; pull: number; slide: number } | null): void {
+    this.engine = v;
+    this.mixAmbience();
+  }
+
+  /** The nearest siren, 0 to 1. */
+  public setSiren(v: number): void {
+    this.sirenOn = clamp01(v);
+  }
+
   public setRain(v: number): void {
     this.wet = clamp01(v);
   }
@@ -799,7 +882,8 @@ export class Sfx {
     const t = ctx.currentTime;
     const k = this.thrust;
     const b = this.burn;
-    const jet = 1 - this.motorOn * 0.8;
+    const e = this.engine;
+    const jet = (1 - this.motorOn * 0.8) * (e ? 0.16 + b * 0.5 : 1);
     const to = (p: AudioParam, v: number, slow = 0.12): void => void p.setTargetAtTime(v, t, slow);
     to(amb.rumble.gain, (0.34 + 0.3 * k + 0.3 * b) * jet);
     to(amb.roar.gain, (0.11 + 0.24 * k + 0.12 * b) * jet);
@@ -809,6 +893,21 @@ export class Sfx {
     to(amb.windTone.frequency, 700 + 900 * k + 900 * b);
     to(amb.whine.gain, (0.0035 + 0.003 * k) * jet * (this.pitch > 1.2 ? 1.7 : 1));
     amb.fans.forEach((o, i) => to(o.frequency, ((1900 + 1500 * k + 500 * b) * [1, 1.006, 1.52][i]) / (this.pitch > 1.2 ? this.pitch * 1.6 : 1), 0.35));
+    if (e || this.piped) {
+      this.piped = e !== null;
+      const [turns, pull, slide] = e ? [e.turns, e.pull, e.slide] : [0, 0, 0];
+      const near = 1 - this.motorOn * 0.85;
+      // An electric motor sings higher and has no exhaust.
+      const volt = this.pitch > 2;
+      const f = volt ? 160 + 900 * turns : (36 + 250 * turns) * this.pitch;
+      for (const { o, k: x } of amb.beat) to(o.frequency, f * x, 0.045);
+      to(amb.pipeTone.frequency, (volt ? 900 : 420) + 2100 * turns * (0.45 + 0.55 * pull) + 900 * pull, 0.06);
+      to(amb.pipe.gain, e ? (volt ? 0.035 : 0.1 + 0.07 * pull) * near : 0, 0.06);
+      to(amb.breath.gain, e && !volt ? (0.05 + 0.2 * pull * turns) * near : 0, 0.08);
+      to(amb.squeal.gain, slide * 0.55 * near, 0.05);
+      to(amb.whine.gain, e && volt ? 0.02 * turns : 0);
+    }
+    to(amb.siren.gain, this.sirenOn * 0.05, 0.2);
     to(amb.rain.gain, this.wet * 0.075, 0.5);
     to(amb.motor.gain, this.motorOn * 0.6 * (this.ambDuck < 1 ? 0 : 1), 0.06);
     to(amb.bus.gain, this.ambDuck, 0.15);
@@ -823,7 +922,7 @@ export class Sfx {
     const amb = this.amb;
     const ctx = this.ctx;
     this.amb = null;
-    this.burn = this.motorOn = 0;
+    this.burn = this.motorOn = this.sirenOn = 0;
     this.ambDuck = 1;
     if (!amb || !ctx) return;
     const t = ctx.currentTime;

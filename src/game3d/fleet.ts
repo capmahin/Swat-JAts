@@ -1,4 +1,6 @@
-/** How every craft on the water handles: how fast it is, how it floats and turns, what it throws up, and where the cameras stand. */
+/** How every craft on the water and on wheels handles: how fast it is, how it floats and turns, what it throws up, and where the cameras stand. */
+import type { Handling } from "./riding";
+
 type P = readonly [number, number, number];
 
 /** What the water feels of a hull. */
@@ -57,6 +59,8 @@ export interface Vessel {
   spray: Spray;
   /** Pitch of the engine. */
   tone: number;
+  /** Set for everything that runs on wheels. */
+  wheels?: Handling;
 }
 
 const feet = (bow: number, fore: number, beam: number, z: readonly [number, number, number, number], deep: number): readonly P[] =>
@@ -64,6 +68,14 @@ const feet = (bow: number, fore: number, beam: number, z: readonly [number, numb
     const [x, y] = [[bow, fore, beam, beam][i], [-deep * 0.25, -deep * 0.75, -deep, -deep][i]];
     return [[-x, y, at], [x, y, at]];
   });
+
+/** A motorbike: the numbers of the water stay empty. */
+const bike = (id: string, speed: readonly [number, number, number, number], push: number, jump: number, eye: P, tone: number, wheels: Handling, far = 1): Vessel => ({
+  id, word: "BIKE", ski: true, knots: { slow: speed[0], cruise: speed[1], full: speed[2], nitro: speed[3] }, push, jump,
+  hull: { feet: [], heavy: [1, 1], lean: [0, 0], turn: [0, 0], climb: 0, reach: 1, depth: 0, carve: 0 },
+  mid: 0.85, girth: 0.52, cams: [[5.3 * far, 2.05, 62], [8.4 * far, 3.0, 66], [4.1 * far, 1.6, 60]], eye, low: 0.6, store: [0.46, 0.62, 0.55, 0.17],
+  spray: { cut: [0, 0, 0, 0], tail: [0, 0, 0], size: 0, much: 0, foam: 0 }, tone, wheels,
+});
 
 const FLEET: readonly Vessel[] = [
   {
@@ -108,6 +120,12 @@ const FLEET: readonly Vessel[] = [
     mid: 1.9, girth: 0.62, cams: [[12.5, 5, 61], [19.5, 7.6, 64], [9.4, 4, 61]], eye: [0, 3.56, 1.75], low: 1.9, store: [1.16, 1.14, 0.9, 0.34],
     spray: { cut: [-2.2, 0.8, 0.6, 0.9], tail: [3.6, 0.22, 0.52], size: 0.55, much: 0.7, foam: 0.44 }, tone: 1.7,
   },
+  bike("mb1", [12, 46, 74, 98], 1.1, 6.6, [0, 1.32, 0.12], 1.5, { grip: [15, 4.2], pull: [15, 9], brake: 26, lean: 0.98, flick: 5.2, wheelie: 1.15, soft: 0.9, wheel: 0.31 }),
+  bike("mb2", [9, 34, 54, 74], 1.2, 10.5, [0, 1.56, 0.16], 1.3, { grip: [11, 8.5], pull: [14, 16], brake: 20, lean: 0.8, flick: 6.2, wheelie: 1.7, soft: 1.9, wheel: 0.34 }),
+  bike("mb3", [11, 43, 69, 92], 1.2, 7.2, [0, 1.42, 0.14], 1.42, { grip: [14, 4.8], pull: [16, 10], brake: 25, lean: 0.92, flick: 6.4, wheelie: 1.6, soft: 1, wheel: 0.31 }),
+  bike("mb4", [10, 38, 60, 82], 1.1, 8.6, [0, 1.58, 0.18], 1.0, { grip: [12, 7.4], pull: [13, 14], brake: 22, lean: 0.8, flick: 4.6, wheelie: 1.1, soft: 1.6, wheel: 0.33 }, 1.06),
+  bike("mb5", [10, 40, 63, 86], 1.0, 6.2, [0, 1.38, 0.34], 0.72, { grip: [12, 4.6], pull: [13, 9], brake: 20, lean: 0.72, flick: 3.6, wheelie: 0.8, soft: 1, wheel: 0.33 }, 1.05),
+  bike("mb6", [12, 48, 78, 104], 1.35, 6.8, [0, 1.34, 0.14], 2.2, { grip: [15, 4.6], pull: [19, 11], brake: 27, lean: 0.95, flick: 5.4, wheelie: 1.2, soft: 1, wheel: 0.31 }),
 ];
 
 /** The numbers of a craft by its id, or null for everything that flies. */

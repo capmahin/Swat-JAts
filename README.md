@@ -47,7 +47,7 @@ Each sector is a wave of hostile jets (Hornets, Lances, Widows, Splinters, Basti
 
 ### Speedboats and jet skis
 
-The start screen has three shelves next to the hangar strip: **Jets**, **Speedboats** and **Jet skis**.
+The start screen has four shelves next to the hangar strip: **Jets**, **Speedboats**, **Jet skis** and **Motorbikes**.
 
 | Craft | What it is |
 | --- | --- |
@@ -66,6 +66,24 @@ The start screen has three shelves next to the hangar strip: **Jets**, **Speedbo
 - Boats and jet skis have 14 skins: the six paints of the jets and eight drawn ones (Inferno, Tiger, Koi, Tidal, Neon, Rally, Dazzle, Liquid Gold).
 - **C** goes to the helm or the handlebar, with four working gauges.
 - Out here you meet the **Razorfin**, a reef hunter that jumps over the boat, and most of the bosses are sea monsters.
+
+### Motorbikes
+
+| Bike | What it is |
+| --- | --- |
+| **MB-1 Rosso** | Track superbike |
+| **MB-2 Dune** | Motocross dirt bike, made for the hills |
+| **MB-3 Vipera** | Naked streetfighter |
+| **MB-4 Nomad** | Mountain enduro |
+| **MB-5 Baron** | V-twin cruiser |
+| **MB-6 Volt** | Electric street bike |
+
+- **A / D** lean into the turn, or the mouse. **W** is full throttle, **S** or **X** brakes; keep holding it after stopping to roll back. **Shift** is nitro, **Z** jumps.
+- Let go of the bars and the bike follows the road by itself. Leave the road whenever you like: the land, trees and rocks are solid, and dirt bikes climb best.
+- **Traffic** reacts to you: drivers make room, sound the horn, swerve, or flee when shots fall. The black cars hunt you.
+- **HUD**: speed, gear and revs on the right; a turning map with the **heat** stars on the left. The more trouble you make, the more hunters come.
+- **Tasks** on the way: Hill Run, Top Speed, Long Jump, Close Shaves, Shake Them Off.
+- A bike that is stuck backs out by itself, and if it is wedged it is set back on the road.
 
 ### On a phone
 
@@ -109,6 +127,9 @@ Everything is generated in code when the game starts; no image or model files ar
 - **Menu, cover and icon**: the start screen is a flight through the game's own world, with another weather each time round, and with its fractal mountains, trees, sea, volumetric clouds, god rays, smoke particles and wingtip vortices. `poster.ts` places the title, the five missiles and two drones around the chosen jet and takes a picture of the same world as wallpaper for the other menus. The lettering is drawn from code (`logo.ts`). `tools/cover-art.ts` photographs `cover.webp` and `cover-tall.webp` in the game itself, and `tools/cover.ts` draws the icon.
 - **Terrain**: ridged fractal mountains, worn by a simulated erosion pass, with bare rock on the cliffs (`terrain.ts`).
 - **Speedboats and jet skis**: a stack of boxes rounded by Catmull-Clark subdivision (`subdivide.ts`; the start screen shows it happen). Every pixel of the varnish sends out a ray that finds sky, clouds, sun, coast, waves or the craft itself (`varnish.ts`). `shipyard.ts` holds the tools, `riptide.ts`, `speedboats.ts` and `jetskis.ts` the shapes, `fittings.ts` the small parts, `rider.ts` the people on board, `skins.ts` the eight drawn skins, `boat.ts` the paint, and `fleet.ts` the numbers for speed, floating, spray and cameras. A new craft needs a shape, a paint and a row of numbers.
+- **Motorbikes**: panels cut, bent and given a rolled edge, held by real screws (`plate.ts`, `motorbikes.ts`, `cycle.ts`). The rider's arms and legs reach for bars and pegs by inverse kinematics (`rider.ts`). Two wheels with springs and grip follow the ground (`riding.ts`).
+- **Town**: every building is worked out from a number, with rooms behind the windows (`town.ts`, `facade.ts`). Drivers with their own mind (`cars.ts`, `streets.ts`), lights that move and fall on everything (`lights.ts`), and wrecks cut into real pieces (`fracture.ts`). `tour.ts` joins it all and draws the HUD.
+- **Fire, rain and speed**: burning wrecks are volumes with depth and heat (`volumetric.ts`), wet roads mirror the street (`mirror.ts`), and only the world is smeared by speed, not the rider (`engine.ts`).
 - **Open sea**: Gerstner waves, and a map of foam and ridges that hulls and monsters leave behind (`world.ts`, `wake.ts`). Buoyancy pushes on many points of the hull, so it climbs, leaps and lands (`buoyancy.ts`). Spray is made of particles lit by the sunset (`surf.ts`, `effects.ts`).
 - **Sea monsters** use the same things: ray traced wet skin, spray, foam, and they rock in the waves. `monsters.ts`, `razorfin.ts`
 - **Sea, air and clouds**: a wave shader, light scattering with haze in the valleys (`atmosphere.ts`), and clouds you can fly through (`cloudscape.ts`).

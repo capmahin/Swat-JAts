@@ -449,7 +449,7 @@ function jetStatRows(style: (typeof JET_STYLES)[number]): ReadonlyArray<readonly
 
 /** The three shelves of the hangar. */
 const SHELVES: ReadonlyArray<{ kind: CraftKind; name: string; items: number[] }> = (
-  [["jet", "Jets"], ["boat", "Speedboats"], ["ski", "Jet skis"]] as const
+  [["jet", "Jets"], ["boat", "Speedboats"], ["ski", "Jet skis"], ["bike", "Motorbikes"]] as const
 ).map(([kind, name]) => ({ kind, name, items: SHIP_JETS.flatMap((_, i) => (craftKind(i) === kind ? [i] : [])) }));
 
 export function StartOverlay({
@@ -487,7 +487,7 @@ export function StartOverlay({
   const ship = SHIP_JETS[jet] ?? SHIP_JETS[0];
   const style = JET_STYLES[jet] ?? JET_STYLES[0];
   const kind = craftKind(jet);
-  const word = { jet: "jet", boat: "boat", ski: "jet ski" }[kind];
+  const word = { jet: "jet", boat: "boat", ski: "jet ski", bike: "motorbike" }[kind];
   // The chosen paint is remembered for the water while a jet wears its own.
   const skin = skinFor(jet, color);
   const shelf = SHELVES.find((s) => s.kind === kind) ?? SHELVES[0];
@@ -943,7 +943,10 @@ export function StoryLog({
     ["Mouse", "Move it to fly: the jet turns toward the cursor and the guns aim there"],
     ["Keyboard", "WASD / arrow keys. W climbs, S dives. Move the mouse to take over again"],
     ["Boats and jet skis", "Pick one in the hangar. A and D steer, W is full throttle, S slows down. The turret follows the mouse, or finds its own target. Big leaps off the waves give points"],
-    ["Jump", "Z on a boat or a jet ski (E works too). A jump off a wave or with nitro goes higher and gives points"],
+    ["Motorbikes", "A and D lean into the turn, W is full throttle, S brakes. Let go of the bars and the bike follows the road by itself. Hold S after stopping to roll back. Leave the road whenever you like: dirt bikes climb best"],
+    ["Traffic and heat", "Drivers make room, honk and swerve. Crashes and wrecked cars bring heat stars, and with every star more black hunter cars. Get far enough away and they lose you"],
+    ["Ride tasks", "Hill runs, long jumps, top speed, close shaves: each one pays points and fills the nitro"],
+    ["Jump", "Z on a boat, a jet ski or a motorbike (E works too). A jump off a wave or with nitro goes higher and gives points"],
     ["Nitro", "Hold Shift, or push the mouse wheel up. The tank lasts about 4 seconds and refills by itself. X brakes"],
     ["Cockpit", "C sits you in the pilot's seat, C again goes back outside. All buttons on the side panels work"],
     ["Cockpit systems", "T auto pilot · Y auto shot · H night vision. Steering yourself takes over from the auto pilot"],

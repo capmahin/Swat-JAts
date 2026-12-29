@@ -3,8 +3,8 @@ import * as THREE from "three";
 import { detail } from "./detail";
 
 const MAX = 7000;
-/** The last three are the water around a boat: single flying drops, sheets peeling off the hull, and fine mist. */
-export const PUFF = { spark: 0, fire: 1, smoke: 2, glow: 3, blaze: 4, spray: 5, drop: 6, sheet: 7, mist: 8 } as const;
+/** Then the water around a boat: single flying drops, sheets peeling off the hull, and fine mist. Dust is what wheels throw up right in front of the eye. */
+export const PUFF = { spark: 0, fire: 1, smoke: 2, glow: 3, blaze: 4, spray: 5, drop: 6, sheet: 7, mist: 8, dust: 9 } as const;
 
 const r2 = (v: number): number => (Math.random() - 0.5) * 2 * v;
 
@@ -50,7 +50,7 @@ export class Particles {
             vec3 p = aPos.xyz + aVel.xyz * (1.0 - exp(-drag * t)) / drag;
             p.y += kind < 0.5 ? -18.0 * t * t : (kind > 1.5 && kind < 2.5 ? 2.0 * t : 0.0);
             if (kind < 0.5) { /* Sparks skip off the water. */ if (p.y < 0.5) p.y = 0.5 + (0.5 - p.y) * 0.22; }
-            else if (kind > 7.5) p.y -= 3.0 * t * t; /* Mist hangs in the air. */
+            else if (kind > 8.5) p.y += 0.5 * t; else if (kind > 7.5) p.y -= 3.0 * t * t; /* Mist hangs in the air. */
             else if (kind > 4.5) p.y -= 9.5 * t * t; /* Thrown water falls back. */
             else {
               /* Fire and smoke are carried by swirling air, which gets hold of them as they slow down. */
@@ -133,6 +133,12 @@ export class Particles {
               float hold = n + 0.36 - up * 0.42 - age * 0.62, film = smoothstep(0.24, 0.42, hold), rim = film * (1.0 - smoothstep(0.42, 0.62, hold));
               float a = (film * 0.4 + rim * 0.5) * (1.0 - vP.x * vP.x) * (1.0 - vP.x * vP.x) * smoothstep(1.0, 0.6, abs(vP.y)) * smoothstep(0.0, 0.2, age * 3.0 + 0.1) * smoothstep(0.0, 0.2, vK) * smoothstep(5.0, 16.0, vD) * vLow;
               gl_FragColor = vec4(mix(wet(n, 1.3) * (0.75 + 0.6 * rim), uFogC, f) * a, a * 0.9);
+            }
+            else if (vKind > 8.5) {
+              /* Dust and tyre smoke: lit by the sky and the sun, and thin enough to look through. */
+              float n = texture2D(uNoise, vN * 1.6).b * 0.6 + texture2D(uNoise, vN * 4.4 + 0.2).a * 0.4;
+              float a = smoothstep(0.08, 0.95, soft * 1.3 + (n - 0.55) * 1.5) * vK * vK * 0.5 * smoothstep(0.0, 0.12, 1.0 - vK) * smoothstep(1.2, 5.0, vD);
+              gl_FragColor = vec4(mix(vC.rgb * (uShade * 1.5 + uLight * (0.16 + 0.1 * dot(vP, vL) + 0.12 * pow(vBack, 6.0))), uFogC, f) * a, a);
             }
             else if (vKind > 7.5 || (vKind > 4.5 && uSea > 0.0)) {
               /* Mist: soft wisps, so thin that the sea shows through. */

@@ -8,6 +8,7 @@ import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass.js"
 import { detail } from "./detail";
 
 export const MAX_BEAMS = 6;
+export const MAX_FIRES = detail.phone ? 4 : 8;
 
 const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const RAY = `
@@ -19,6 +20,40 @@ vec4 ray(vec2 uv, out float z){
   return vec4(normalize(mat3(uCam) * p), d);
 }`;
 
+/** Flames as a body of hot gas: marched through a rising field of noise, glowing by their heat, with soot above that hides what is behind. */
+const FIRE = `
+uniform vec4 uF[${MAX_FIRES}], uFk[${MAX_FIRES}]; uniform int uFn;
+float gas(vec3 p){
+  float i = floor(p.y), f = p.y - i; f = f * f * (3.0 - 2.0 * f);
+  vec2 a = textureLod(uNoise, p.xz * 0.12 + i * vec2(0.373, 0.171), 0.0).ba, b = textureLod(uNoise, p.xz * 0.12 + (i + 1.0) * vec2(0.373, 0.171), 0.0).ba;
+  return dot(mix(a, b, f), vec2(0.62, 0.38));
+}
+vec4 burn(vec3 ro, vec3 rd, float far, float jit){
+  vec3 sum = vec3(0.0); float T = 1.0;
+  for (int i = 0; i < ${MAX_FIRES}; i++) {
+    if (i >= uFn) break;
+    float s = uF[i].w, k = uFk[i].x; vec3 R = vec3(1.25, 2.15, 1.25) * s, o = (ro - uF[i].xyz - vec3(0.0, 1.75 * s, 0.0)) / R, d = rd / R;
+    float a = dot(d, d), b = dot(o, d), c = dot(o, o) - 1.0, h = b * b - a * c; if (h <= 0.0) continue;
+    h = sqrt(h); float t0 = max((-b - h) / a, 0.0), t1 = min((-b + h) / a, far); if (t1 <= t0) continue;
+    float dt = (t1 - t0) / ${detail.phone ? "7.0" : "15.0"};
+    for (int j = 0; j < ${detail.phone ? 7 : 15}; j++) {
+      vec3 q = (ro + rd * (t0 + (float(j) + jit) * dt) - uF[i].xyz) / s; float y = q.y;
+      vec2 mid = q.xz - uFk[i].zw * y * y * 0.16;
+      float n = gas(vec3(mid.x * 2.1, y * 1.15 - uTime * 2.3 + uFk[i].y, mid.y * 2.1) + uFk[i].y) * 0.62 + gas(vec3(mid.x * 4.7, y * 2.5 - uTime * 4.6, mid.y * 4.7) + uFk[i].y * 1.7) * 0.38;
+      float w = 0.72 * smoothstep(-0.2, 0.35, y) * (1.0 - 0.13 * y), r = length(mid) / max(w, 0.05);
+      float body = (1.0 - r) * 1.25 + (n - 0.5) * 3.1;
+      float hot = clamp(body - y * mix(1.1, 0.44, k), 0.0, 1.0) * smoothstep(-0.15, 0.05, y);
+      float soot = clamp(body * 0.8 - 0.1, 0.0, 1.0) * smoothstep(0.7, 1.7, y) * smoothstep(3.8, 2.4, y);
+      vec3 e = vec3(1.0, 0.2, 0.025) * hot * 2.6 + vec3(1.0, 0.56, 0.16) * hot * hot * 7.0 + vec3(1.0, 0.86, 0.6) * hot * hot * hot * hot * 9.0;
+      e += (uLight * 0.035 + vec3(0.5, 0.12, 0.02) * smoothstep(2.4, 0.9, y) * 0.2) * soot;
+      float thick = (hot * 2.7 + soot * 1.9) * k, step_ = 1.0 - exp(-thick * dt / s);
+      sum += T * e / max(hot * 2.7 + soot * 1.9, 0.6) * 2.2 * step_; T *= 1.0 - step_;
+      if (T < 0.02) break;
+    }
+  }
+  return vec4(sum, T);
+}`;
+
 export class VolumetricPass extends Pass {
   private readonly half = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
   private readonly march: THREE.ShaderMaterial;
@@ -28,6 +63,10 @@ export class VolumetricPass extends Pass {
   public readonly beamPos = Array.from({ length: MAX_BEAMS }, () => new THREE.Vector3());
   public readonly beamDir = Array.from({ length: MAX_BEAMS }, () => new THREE.Vector3(0, 0, -1));
   public beams = 0;
+  /** Burning wrecks: foot and size, then strength, seed and which way the wind bends them. */
+  public readonly firePos = Array.from({ length: MAX_FIRES }, () => new THREE.Vector4());
+  public readonly fireHow = Array.from({ length: MAX_FIRES }, () => new THREE.Vector4());
+  public fires = 0;
   /** This frame's clouds: they hide the sun from the shafts. */
   public clouds: THREE.Texture | null = null;
   private readonly blastAt = new THREE.Vector3();
@@ -48,9 +87,9 @@ export class VolumetricPass extends Pass {
     };
     this.march = new THREE.ShaderMaterial({
       depthTest: false, depthWrite: false, vertexShader: VERT,
-      uniforms: { ...common, uP: { value: this.beamPos }, uD: { value: this.beamDir }, uN: { value: 0 }, uSunUv: { value: new THREE.Vector3() }, tCloud: { value: null }, uBlast: { value: new THREE.Vector4() }, uBlastC: { value: new THREE.Color() }, uAspect: { value: 1 } },
+      uniforms: { ...common, uP: { value: this.beamPos }, uD: { value: this.beamDir }, uN: { value: 0 }, uSunUv: { value: new THREE.Vector3() }, tCloud: { value: null }, uBlast: { value: new THREE.Vector4() }, uBlastC: { value: new THREE.Color() }, uAspect: { value: 1 }, uF: { value: this.firePos }, uFk: { value: this.fireHow }, uFn: { value: 0 } },
       fragmentShader: `${RAY}
-        uniform sampler2D uNoise, tCloud; uniform vec4 uBlast; uniform vec3 uBlastC; uniform float uAspect; uniform float uTime, uLamps, uFog; uniform vec3 uP[${MAX_BEAMS}], uD[${MAX_BEAMS}], uSunUv, uGlow, uLight; uniform int uN;
+        uniform sampler2D uNoise, tCloud; uniform vec4 uBlast; uniform vec3 uBlastC; uniform float uAspect; uniform float uTime, uLamps, uFog; uniform vec3 uP[${MAX_BEAMS}], uD[${MAX_BEAMS}], uSunUv, uGlow, uLight; uniform int uN; ${FIRE}
         void main(){
           float z; vec4 r = ray(vUv, z); vec3 ro = uCam[3].xyz, rd = r.xyz;
           float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
@@ -100,21 +139,29 @@ export class VolumetricPass extends Pass {
             float fan = textureLod(uNoise, vec2(a * 3.0, uBlast.w * 0.05), 1.0).b * 0.6 + textureLod(uNoise, vec2(a * 9.0, 0.4), 1.0).a * 0.4;
             c += uBlastC * (open / ${detail.blastSteps}.0) * uBlast.w * (exp(-d * 9.0) * 0.5 + exp(-d * 3.6) * smoothstep(0.42, 0.72, fan) * 0.75);
           }
-          gl_FragColor = vec4(min(max(c, vec3(0.0)), vec3(30.0)), 1.0);
+          float T = 1.0;
+          if (uFn > 0) { vec4 f = burn(ro, rd, r.w, jit); c = c * f.a + f.rgb; T = f.a; }
+          gl_FragColor = vec4(min(max(c, vec3(0.0)), vec3(30.0)), T);
         }`,
     });
     this.mix = new THREE.ShaderMaterial({
       depthTest: false, depthWrite: false, vertexShader: VERT,
-      uniforms: { ...common, tDiffuse: { value: null }, tVol: { value: this.half.texture }, uPx: { value: new THREE.Vector2() }, tDeck: { value: null }, uDeck: { value: new THREE.Vector4() } },
+      uniforms: { ...common, tDiffuse: { value: null }, tVol: { value: this.half.texture }, uPx: { value: new THREE.Vector2() }, tDeck: { value: null }, uDeck: { value: new THREE.Vector4() }, uHeat: { value: new THREE.Vector4() }, uAspect: { value: 1 } },
       fragmentShader: `${RAY}
-        uniform sampler2D tDiffuse, tVol, uNoise; uniform vec2 uPx; uniform vec3 uHorizon, uGlow; uniform float uFog, uTime; uniform sampler2D tDeck; uniform vec4 uDeck;
+        uniform sampler2D tDiffuse, tVol, uNoise; uniform vec2 uPx; uniform vec3 uHorizon, uGlow; uniform float uFog, uTime; uniform sampler2D tDeck; uniform vec4 uDeck, uHeat; uniform float uAspect;
         void main(){
-          vec3 c = texture2D(tDiffuse, vUv).rgb; float z;
+          vec2 at = vUv;
+          /* Hot air bends the light: what stands behind and above a fire swims. */
+          if (uHeat.w > 0.0) {
+            vec2 h = (vUv - uHeat.xy) * vec2(uAspect, 1.0) / uHeat.z; float m = exp(-h.x * h.x * 2.2) * smoothstep(-0.5, 0.4, h.y) * smoothstep(3.2, 0.6, h.y) * uHeat.w;
+            if (m > 0.01) at += (texture2D(uNoise, vec2(h.x * 0.17, h.y * 0.13 - uTime * 0.35)).ba - 0.5) * m * uHeat.z * 0.11;
+          }
+          vec3 c = texture2D(tDiffuse, at).rgb; float z;
           /* One broken pixel would spread through the bloom as a black box. */
           c = min(max(c, vec3(0.0)), vec3(400.0)); vec4 r = ray(vUv, z);
-          vec3 v = vec3(0.0);
-          for (int i = 0; i < 4; i++) v += texture2D(tVol, vUv + vec2(i < 2 ? -0.75 : 0.75, (i == 0 || i == 2) ? -0.75 : 0.75) * uPx).rgb;
-          c = min(max(c + v * 0.25, vec3(0.0)), vec3(400.0));
+          vec4 v = vec4(0.0);
+          for (int i = 0; i < 4; i++) v += texture2D(tVol, vUv + vec2(i < 2 ? -0.75 : 0.75, (i == 0 || i == 2) ? -0.75 : 0.75) * uPx);
+          v *= 0.25; c = min(max(c * v.a + v.rgb, vec3(0.0)), vec3(400.0));
           /* The missile menu is laid over the air but under the bloom, so its flames glow like the real ones. */
           vec2 k = (vUv - uDeck.xy) / max(uDeck.zw, vec2(1e-4));
           if (uDeck.z > 0.0 && k.x > 0.0 && k.y > 0.0 && k.x < 1.0 && k.y < 1.0) { vec4 m = texture2D(tDeck, k); c = m.rgb + c * (1.0 - m.a); }
@@ -157,6 +204,8 @@ export class VolumetricPass extends Pass {
       (m.uniforms.uCam.value as THREE.Matrix4).copy(cam.matrixWorld);
     }
     this.march.uniforms.uN.value = this.beams;
+    this.march.uniforms.uFn.value = this.fires;
+    this.shimmer();
     this.s.set(sun.x, sun.y, sun.z, 0).applyMatrix4(cam.matrixWorldInverse).applyMatrix4(cam.projectionMatrix);
     (this.march.uniforms.uSunUv.value as THREE.Vector3).set(
       // Near the edge of view the sun's screen position runs off to infinity, so it is held and faded.
@@ -184,6 +233,18 @@ export class VolumetricPass extends Pass {
     this.mix.uniforms.tDiffuse.value = read.texture;
     renderer.setRenderTarget(this.renderToScreen ? null : write);
     this.quad.render(renderer);
+  }
+
+  /** Hot air over the fire nearest to the eye. */
+  private shimmer(): void {
+    const heat = this.mix.uniforms.uHeat.value as THREE.Vector4;
+    heat.w = 0;
+    if (detail.phone || this.fires === 0) return;
+    const f = this.firePos[0];
+    this.s.set(f.x, f.y + f.w * 1.8, f.z, 1).applyMatrix4(this.camera.matrixWorldInverse).applyMatrix4(this.camera.projectionMatrix);
+    if (this.s.w < 2 || this.s.w > 90) return;
+    this.mix.uniforms.uAspect.value = this.camera.aspect;
+    heat.set((this.s.x / this.s.w) * 0.5 + 0.5, (this.s.y / this.s.w) * 0.5 + 0.5, (f.w * this.camera.projectionMatrix.elements[5]) / this.s.w, this.fireHow[0].x * Math.min(1, 40 / this.s.w));
   }
 
   public override dispose(): void {

@@ -5,6 +5,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { craftKind, SHIP_COLORS, SHIP_JETS, skinFor } from "../game/vector";
 import { buildJet, type JetParts } from "./airframes";
 import { buildVessel, disposeBoats, type BoatRig } from "./boat";
+import { buildCycle, disposeCycles, type CycleRig } from "./cycle";
 import { numberTexture, type Surface } from "./textures";
 
 type Ring = { z: number; w: number; h: number; y?: number; x?: number; e?: number };
@@ -128,8 +129,10 @@ export interface Craft {
   tips: THREE.Vector3[];
   /** Nose to tail, in metres. */
   length: number;
-  /** Set when it is a boat and not a jet. */
+  /** Set when it is not a jet: gun, crew and what they hold. */
   boat?: BoatRig;
+  /** Set when it is a motorbike. */
+  cycle?: CycleRig;
 }
 
 interface Parts {
@@ -374,6 +377,10 @@ export class Hangar {
   public player(jet: number, color: number): Craft {
     color = skinFor(jet, color);
     const way = SHIP_COLORS[color];
+    if (craftKind(jet) === "bike") {
+      const b = buildCycle(SHIP_JETS[jet].id, way, color, this.world, (key, make) => this.mat(key, make));
+      return { root: b.root, flames: b.pipes.map((at) => this.flame(b.root, new THREE.Vector3(...at), b.pipe, b.pipe, "#5aa8ff")), tips: b.tips, length: b.length, boat: b.rig, cycle: b.rig };
+    }
     if (craftKind(jet) !== "jet") {
       const b = buildVessel(SHIP_JETS[jet].id, way, color, this.world, (key, make) => this.mat(key, make));
       return { root: b.root, flames: b.pipes.map((at) => this.flame(b.root, new THREE.Vector3(...at), b.pipe, b.pipe, "#5aa8ff")), tips: b.tips, length: b.length, boat: b.rig };
@@ -424,5 +431,6 @@ export class Hangar {
     for (const m of this.mats.values()) m.dispose();
     this.flameGeo.dispose();
     disposeBoats();
+    disposeCycles();
   }
 }

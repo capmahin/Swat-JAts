@@ -16,6 +16,8 @@ export class Mirror {
   private readonly plane = new THREE.Plane();
   private readonly clip = new THREE.Vector4();
   private readonly q = new THREE.Vector4();
+  /** Height of the shiny surface: 0 for the sea, the road for everything on wheels. */
+  public level = 0;
 
   constructor() {
     this.texture = { value: this.target.texture };
@@ -30,8 +32,8 @@ export class Mirror {
     const cam = this.cam;
     const e = camera.matrixWorld.elements;
     this.eye.setFromMatrixPosition(camera.matrixWorld);
-    if (this.eye.y < 0.5) return;
-    this.look.set(-e[8], e[9], -e[10]).add(this.eye.setY(-this.eye.y));
+    if (this.eye.y < this.level + 0.5) return;
+    this.look.set(-e[8], e[9], -e[10]).add(this.eye.setY(this.level * 2 - this.eye.y));
     cam.position.copy(this.eye);
     cam.up.set(e[4], -e[5], e[6]);
     cam.lookAt(this.look);
@@ -43,7 +45,7 @@ export class Mirror {
     this.matrix.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
 
     // Bend the near plane onto the water, so nothing below the surface shows up.
-    this.plane.set(new THREE.Vector3(0, 1, 0), 0.3).applyMatrix4(cam.matrixWorldInverse);
+    this.plane.set(new THREE.Vector3(0, 1, 0), this.level > 0 ? 0.02 - this.level : 0.3).applyMatrix4(cam.matrixWorldInverse);
     const c = this.clip.set(this.plane.normal.x, this.plane.normal.y, this.plane.normal.z, this.plane.constant);
     this.q.set((Math.sign(c.x) + p[8]) / p[0], (Math.sign(c.y) + p[9]) / p[5], -1, (1 + p[10]) / p[14]);
     c.multiplyScalar(2 / c.dot(this.q));

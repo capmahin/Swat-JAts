@@ -1394,14 +1394,30 @@ export class World {
       }
     }
     if (budget === 1 && detail.build > 0) return this.buildSlowly(cx, cz);
-    for (let n = 0; n < budget && this.queue.length > 0; n += 1) {
-      const [i, j] = this.queue.shift()!;
-      if (this.tiles.has(`${i},${j}`)) continue;
-      const work = this.buildTile(i, j);
-      let step = work.next();
-      while (!step.done) step = work.next();
-      this.tiles.set(`${i},${j}`, step.value);
-    }
+    for (let n = 0; n < budget && this.queue.length > 0; n += 1) this.buildNext();
+  }
+
+  private buildNext(): void {
+    const [i, j] = this.queue.shift()!;
+    if (this.tiles.has(`${i},${j}`)) return;
+    const work = this.buildTile(i, j);
+    let step = work.next();
+    while (!step.done) step = work.next();
+    this.tiles.set(`${i},${j}`, step.value);
+  }
+
+  /** Builds missing land, the nearest first, until `ms` milliseconds are over. */
+  public hurry(ms: number): void {
+    const until = performance.now() + ms;
+    while (this.queue.length > 0 && performance.now() < until) this.buildNext();
+  }
+
+  /** How many tiles away the nearest missing land is. */
+  public get gap(): number {
+    const next = this.queue[0];
+    if (!next) return Infinity;
+    const [x, z] = this.center.split(",").map(Number);
+    return Math.hypot(next[0] - x, next[1] - z);
   }
 
   /** Works on the next tile for a few milliseconds and goes on with it in the next frame. */
@@ -1617,26 +1633,30 @@ export class World {
   }
 
   /** Draws the mirrored world. Surfaces that lie in the mirror are left out. */
-  public reflect(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, hide: readonly THREE.Object3D[]): void {
+  public reflect(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, hide: readonly THREE.Object3D[], whole = false): void {
     const off: THREE.Object3D[] = [this.ocean, this.seabed, this.rain, this.snow, this.vapour.layer, ...(this.roads && this.beams ? [this.roads.mesh, this.beams.mesh] : []), ...(this.riding && this.town ? this.town.far(camera.position, detail.phone ? 150 : 420) : []), ...hide].filter((o) => o.visible);
     const cones: THREE.Object3D[] = [];
     const eye = camera.position;
     for (const t of this.tiles.values()) {
       if (!t) continue;
       t.group.visible = true;
-      const d = Math.max(Math.abs(t.cx - eye.x), Math.abs(t.cz - eye.z));
+      const d = whole ? 0 : Math.max(Math.abs(t.cx - eye.x), Math.abs(t.cz - eye.z));
       const far = d > detail.mirrorFar;
       if (d > detail.builtMirror) for (const o of t.built) if (o.visible && o !== t.piers) off.push(o);
       for (const o of far ? [...t.flat, ...t.fine, ...t.forests, ...(t.woods ? [t.woods] : [])] : t.flat) if (o.visible) off.push(o);
       // Close to the road its own pillars would stand in the way of what it mirrors.
-      if ((eye.y < 40 || d > detail.builtMirror) && t.piers?.visible) off.push(t.piers);
+      if (whole) for (const o of [...t.fine, ...t.forests]) o.visible = true;
+      else if ((eye.y < 40 || d > detail.builtMirror) && t.piers?.visible) off.push(t.piers);
       const cone = t.lamp?.beam.userData.cone as THREE.Object3D | undefined;
       if (cone && (!detail.phone || d < 2600)) cones.push(cone);
     }
     for (const o of off) o.visible = false;
     for (const c of cones) c.visible = true;
     this.clouds.mesh.visible = true;
+    // The shadow of the last picture is good enough here: drawing it twice would cost as much as the mirror itself.
+    renderer.shadowMap.autoUpdate = false;
     this.mirror.render(renderer, this.scene, camera);
+    renderer.shadowMap.autoUpdate = true;
     this.clouds.mesh.visible = false;
     for (const o of off) o.visible = true;
     for (const c of cones) c.visible = false;

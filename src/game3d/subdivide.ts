@@ -6,6 +6,8 @@
 import * as THREE from "three";
 
 type P = readonly [number, number, number];
+/** More points than any cage has. */
+const MANY = 1 << 24;
 
 export class Cage {
   /** x, y, z, then the same point while the shape is still a stack of plain boxes, then a free weight. */
@@ -13,7 +15,7 @@ export class Cage {
   public faces: number[][] = [];
   /** What each face is made of; picks the mesh it ends up in. */
   public parts: number[] = [];
-  private creases = new Map<string, number>();
+  private creases = new Map<number, number>();
 
   public point(at: P, box: P = at, weight = 0): number {
     this.points.push([...at, ...box, weight]);
@@ -26,8 +28,8 @@ export class Cage {
     return this.faces.length - 1;
   }
 
-  private static key(a: number, b: number): string {
-    return a < b ? `${a}_${b}` : `${b}_${a}`;
+  private static key(a: number, b: number): number {
+    return a < b ? a * MANY + b : b * MANY + a;
   }
 
   /** Keeps the edges along a line of points sharp for this many rounds. */
@@ -62,64 +64,111 @@ export class Cage {
     return face;
   }
 
+  /** One round. Written with plain loops and number keys: this is most of the work of making a boat or a bike. */
   private refine(): Cage {
     const out = new Cage();
-    const dim = this.points[0].length;
-    const mean = (list: readonly (readonly number[])[]): number[] => Array.from({ length: dim }, (_, k) => list.reduce((s, p) => s + p[k], 0) / list.length);
-    // The box shape and the weight only get finer, never rounder.
-    const plain = (soft: number[], flat: readonly number[]): number[] => soft.map((v, k) => (k < 3 ? v : flat[k]));
-    const mids = this.faces.map((f) => mean(f.map((k) => this.points[k])));
-    const edges = new Map<string, { a: number; b: number; faces: number[]; id: number }>();
-    const around: Array<{ faces: number[]; edges: string[] }> = this.points.map(() => ({ faces: [], edges: [] }));
-    this.faces.forEach((f, n) => {
-      f.forEach((a, i) => {
+    const { points, faces } = this;
+    const dim = points[0].length;
+    const mids = faces.map((f) => {
+      const m = new Array<number>(dim);
+      for (let k = 0; k < dim; k += 1) {
+        let s = 0;
+        for (let i = 0; i < f.length; i += 1) s += points[f[i]][k];
+        m[k] = s / f.length;
+      }
+      return m;
+    });
+    const at = new Map<number, number>();
+    const [ends, other]: [number[], number[]] = [[], []];
+    const [count, left, right]: [number[], number[], number[]] = [[], [], []];
+    const facesAt: number[][] = points.map(() => []);
+    const edgesAt: number[][] = points.map(() => []);
+    for (let n = 0; n < faces.length; n += 1) {
+      const f = faces[n];
+      for (let i = 0; i < f.length; i += 1) {
+        const a = f[i];
         const b = f[(i + 1) % f.length];
         const key = Cage.key(a, b);
-        let e = edges.get(key);
-        if (!e) {
-          edges.set(key, (e = { a, b, faces: [], id: 0 }));
-          around[a].edges.push(key);
-          around[b].edges.push(key);
+        let e = at.get(key);
+        if (e === undefined) {
+          at.set(key, (e = ends.length));
+          ends.push(a);
+          other.push(b);
+          count.push(0);
+          left.push(-1);
+          right.push(-1);
+          edgesAt[a].push(e);
+          edgesAt[b].push(e);
         }
-        e.faces.push(n);
-        around[a].faces.push(n);
-      });
-    });
-    const hard = (key: string): number => (edges.get(key)!.faces.length < 2 ? 9 : this.creases.get(key) ?? 0);
-    const half = (key: string): number[] => mean([this.points[edges.get(key)!.a], this.points[edges.get(key)!.b]]);
-
-    this.points.forEach((p, i) => {
-      const { faces, edges: near } = around[i];
-      if (near.length === 0) return void out.points.push([...p]);
-      const sharp = near.filter((k) => hard(k) > 0);
-      const n = faces.length;
-      const q = mean(faces.map((f) => mids[f]));
-      const r = mean(near.map(half));
-      const soft = p.map((v, k) => (q[k] + 2 * r[k] + (n - 3) * v) / n);
-      if (sharp.length < 2) return void out.points.push(plain(soft, p));
-      if (sharp.length > 2) return void out.points.push([...p]);
-      const ends = sharp.map((k) => this.points[edges.get(k)!.a === i ? edges.get(k)!.b : edges.get(k)!.a]);
-      const line = p.map((v, k) => (6 * v + ends[0][k] + ends[1][k]) / 8);
-      const t = Math.min(1, (hard(sharp[0]) + hard(sharp[1])) / 2);
-      out.points.push(plain(soft.map((v, k) => v + (line[k] - v) * t), p));
-    });
-    const mid0 = out.points.length;
-    out.points.push(...mids);
-    for (const [key, e] of edges) {
-      const flat = half(key);
-      const s = hard(key);
-      const soft = e.faces.length < 2 ? flat : mean([this.points[e.a], this.points[e.b], mids[e.faces[0]], mids[e.faces[1]]]);
-      e.id = out.points.length;
-      out.points.push(plain(soft.map((v, k) => v + (flat[k] - v) * Math.min(1, s)), flat));
-      if (s > 1) out.crease([e.a, e.id, e.b], s - 1);
+        if (count[e] === 0) left[e] = n;
+        else if (count[e] === 1) right[e] = n;
+        count[e] += 1;
+        facesAt[a].push(n);
+      }
     }
-    this.faces.forEach((f, n) => {
-      f.forEach((a, i) => {
-        const e0 = edges.get(Cage.key(a, f[(i + 1) % f.length]))!.id;
-        const e1 = edges.get(Cage.key(a, f[(i + f.length - 1) % f.length]))!.id;
-        out.face(this.parts[n], a, e0, mid0 + n, e1);
-      });
+    const hard = ends.map((a, e) => (count[e] < 2 ? 9 : this.creases.get(Cage.key(a, other[e])) ?? 0));
+    const half = ends.map((a, e) => {
+      const [p, q] = [points[a], points[other[e]]];
+      const m = new Array<number>(dim);
+      for (let k = 0; k < dim; k += 1) m[k] = (p[k] + q[k]) / 2;
+      return m;
     });
+
+    for (let i = 0; i < points.length; i += 1) {
+      const p = points[i];
+      const near = edgesAt[i];
+      const [round, n] = [facesAt[i], facesAt[i].length];
+      const made = p.slice();
+      out.points.push(made);
+      if (near.length === 0) continue;
+      let [sharp, s0, s1] = [0, -1, -1];
+      for (const e of near) {
+        if (hard[e] <= 0) continue;
+        if (sharp === 0) s0 = e;
+        else if (sharp === 1) s1 = e;
+        sharp += 1;
+      }
+      if (sharp > 2) continue;
+      // The box shape and the weight only get finer, never rounder: only the place itself moves.
+      for (let k = 0; k < 3; k += 1) {
+        let [q, r] = [0, 0];
+        for (let j = 0; j < n; j += 1) q += mids[round[j]][k];
+        for (let j = 0; j < near.length; j += 1) r += half[near[j]][k];
+        const soft = (q / n + 2 * (r / near.length) + (n - 3) * p[k]) / n;
+        if (sharp < 2) {
+          made[k] = soft;
+          continue;
+        }
+        const [e0, e1] = [points[ends[s0] === i ? other[s0] : ends[s0]], points[ends[s1] === i ? other[s1] : ends[s1]]];
+        const line = (6 * p[k] + e0[k] + e1[k]) / 8;
+        made[k] = soft + (line - soft) * Math.min(1, (hard[s0] + hard[s1]) / 2);
+      }
+    }
+    const mid0 = out.points.length;
+    for (const m of mids) out.points.push(m);
+    const edge0 = out.points.length;
+    for (let e = 0; e < ends.length; e += 1) {
+      const flat = half[e];
+      const s = hard[e];
+      const made = flat.slice();
+      const [p, q] = [points[ends[e]], points[other[e]]];
+      for (let k = 0; k < 3; k += 1) {
+        const soft = count[e] < 2 ? flat[k] : (p[k] + q[k] + mids[left[e]][k] + mids[right[e]][k]) / 4;
+        made[k] = soft + (flat[k] - soft) * Math.min(1, s);
+      }
+      out.points.push(made);
+      if (s > 1) out.crease([ends[e], edge0 + e, other[e]], s - 1);
+    }
+    for (let n = 0; n < faces.length; n += 1) {
+      const f = faces[n];
+      let last = edge0 + at.get(Cage.key(f[0], f[f.length - 1]))!;
+      for (let i = 0; i < f.length; i += 1) {
+        const next = edge0 + at.get(Cage.key(f[i], f[(i + 1) % f.length]))!;
+        out.faces.push([f[i], next, mid0 + n, last]);
+        out.parts.push(this.parts[n]);
+        last = next;
+      }
+    }
     return out;
   }
 
@@ -134,14 +183,14 @@ export class Cage {
       return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
     });
     const unit = normals.map((n) => {
-      const l = Math.hypot(...n) || 1;
-      return n.map((v) => v / l);
+      const l = Math.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) || 1;
+      return [n[0] / l, n[1] / l, n[2] / l];
     });
     const around: number[][] = c.points.map(() => []);
     c.faces.forEach((f, n) => f.forEach((k) => around[k].push(n)));
     const limit = Math.cos((angle * Math.PI) / 180);
     return Array.from({ length: parts }, (_, part) => {
-      const seen = new Map<string, number>();
+      const seen = new Map<number, number>();
       const pos: number[] = [];
       const box: number[] = [];
       const nor: number[] = [];
@@ -157,8 +206,8 @@ export class Cage {
             y += normals[m][1];
             z += normals[m][2];
           }
-          const l = Math.hypot(x, y, z) || 1;
-          const key = `${k}_${Math.round((x / l) * 50)}_${Math.round((y / l) * 50)}_${Math.round((z / l) * 50)}`;
+          const l = Math.sqrt(x * x + y * y + z * z) || 1;
+          const key = ((k * 128 + 64 + Math.round((x / l) * 50)) * 128 + 64 + Math.round((y / l) * 50)) * 128 + 64 + Math.round((z / l) * 50);
           let id = seen.get(key);
           if (id === undefined) {
             seen.set(key, (id = pos.length / 3));

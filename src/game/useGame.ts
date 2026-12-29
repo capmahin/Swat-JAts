@@ -4,8 +4,10 @@ import { VectorlineGame, type GameCallbacks } from "./engine";
 import { INITIAL_HUD, type HudState, type Phase } from "./types";
 import type { EndingId } from "./story";
 import type { MetaState, PlanPerk, UpgradeKey } from "./types";
+import { album } from "./album";
 import { CRAZY } from "./edition";
 import { loading } from "./loading";
+import { TRIALS } from "../components/rehearsal";
 import { menuMusic } from "./music";
 import { portal, store } from "./portal";
 import { breathe } from "../game3d/ahead";
@@ -141,12 +143,31 @@ function writeStoryProgress(sector: number): void {
   }
 }
 
+/** Waits until pictures follow each other evenly, but not for long. */
+async function calm(): Promise<void> {
+  const until = performance.now() + 1500;
+  let last = performance.now();
+  for (let even = 0; even < 5 && performance.now() < until && !document.hidden; ) {
+    await new Promise((done) => {
+      requestAnimationFrame(done);
+      window.setTimeout(done, 200);
+    });
+    const now = performance.now();
+    even = now - last < 45 ? even + 1 : 0;
+    last = now;
+  }
+}
+
 let lifting = false;
 /** Everything is ready: start the music and lift the cover art. */
 async function liftCover(): Promise<void> {
   const cover = document.getElementById("cover");
   if (!cover || lifting) return;
   lifting = true;
+  // Browsers skip what a solid cover hides. A cover that lets a trace through has the menu drawn before anyone sees it.
+  cover.style.opacity = "0.996";
+  await calm();
+  cover.style.opacity = "";
   await loading.full();
   if (CRAZY) {
     // Players there want to be flying after one click, so the music waits for that one.
@@ -260,6 +281,9 @@ export interface GameController {
   /** Flies again after a lost flight. */
   retry: () => void;
   ship: ShipSelection;
+  /** Which drawing of the flight's instruments is being tried behind the cover, 0 for none, and the game's own part in it. */
+  trial: number;
+  sketch: (canvas: HTMLCanvasElement, step: number) => void;
   /** Top-view pictures of every jet; empty in the classic game. */
   pictures: string[];
   /** Highest sector reached across runs (unlocks the story log entries). */
@@ -291,6 +315,8 @@ export function useGame(): GameController {
   const [hud, setHud] = useState<HudState>(INITIAL_HUD);
   const [phase, setPhase] = useState<Phase>("menu");
   const [pictures, setPictures] = useState<string[]>([]);
+  /** Behind the cover: which drawing of the flight's instruments is being tried, 0 for none. */
+  const [trial, setTrial] = useState(0);
   const [soundOn, setSoundOn] = useState<boolean>(readSoundPreference);
   const [ship, setShip] = useState<ShipSelection>(readShipPreference);
   const [storyMax, setStoryMax] = useState<number>(readStoryProgress);
@@ -385,7 +411,7 @@ export function useGame(): GameController {
     game.setMeta(metaRef.current);
     game.setPlan(planRef.current);
     engineRef.current = game;
-    if (game instanceof Flight3D) openRef.current = game.open((k) => loading.to("arm", k, k < 0.6 ? "Arming the missiles" : "Checking the engines")).catch((error) => console.warn("Getting ready took a wrong turn.", error));
+    if (game instanceof Flight3D) openRef.current = game.open((k) => loading.to("arm", k, k < 0.6 ? "Arming the missiles" : "Checking the engines"), !album.open(shipRef.current.color, SHIP_JETS.length)).catch((error) => console.warn("Getting ready took a wrong turn.", error));
     return () => {
       engineRef.current = null;
       game.destroy();
@@ -424,6 +450,20 @@ export function useGame(): GameController {
       if (!(game instanceof Flight3D)) return void liftCover();
       if (covered) await openRef.current;
       if (gone) return;
+      const kept = covered ? album.open(ship.color, SHIP_JETS.length) : null;
+      // Last of all on computers: the instruments, drawn once unseen, so the first flight starts without a stop.
+      const lift = async (): Promise<void> => {
+        for (let k = 1; !detail.phone && covered && k <= TRIALS && !gone; k += 1) {
+          setTrial(k);
+          for (let i = 0; i < 3; i += 1) await breathe(0);
+        }
+        setTrial(0);
+        if (!gone) await liftCover();
+      };
+      if (kept) {
+        setPictures(kept);
+        return void lift();
+      }
       // The shelf that is open first. The rest follows one by one, between two pictures of the running menu.
       const open = craftKind(shipRef.current.jet);
       const shelf = SHIP_JETS.map((_, i) => i).sort((a, b) => Number(craftKind(b) === open) - Number(craftKind(a) === open));
@@ -431,19 +471,28 @@ export function useGame(): GameController {
       const hurry = covered || !SHIP_COLORS[ship.color].art;
       const first: Array<readonly [number, string]> = [];
       const wanted = shelf.filter((i) => hurry && craftKind(i) === open);
-      // Their shaders are built side by side first.
-      if (covered && wanted.length > 0) await game.focus(wanted[0], ship.color).catch(() => undefined);
-      if (gone) return;
-      for (const i of wanted) {
+      // Behind the cover computers take the pictures of all shelves, so that the menu runs without a stop afterwards.
+      const list = covered && !detail.phone ? shelf : wanted;
+      let kind = "";
+      for (const i of list) {
+        // The shaders of a kind are built side by side first.
+        if (craftKind(i) !== kind) await game.focus(i, ship.color).catch(() => undefined);
+        kind = craftKind(i);
+        if (gone) return;
         first.push([i, game.picture(i, ship.color)]);
-        if (!covered) continue;
-        loading.to("hangar", first.length / wanted.length, "Opening the hangar");
-        await breathe();
+        if (covered) loading.to("hangar", first.length / list.length, "Opening the hangar");
+        // One picture of the menu between two of these.
+        await breathe(covered ? undefined : 0);
         if (gone) return;
       }
-      const keep = (list: ReadonlyArray<readonly [number, string]>): void => setPictures((old) => SHIP_JETS.map((_, i) => list.find(([k]) => k === i)?.[1] ?? old[i] ?? ""));
+      const made = new Map<number, string>();
+      const keep = (list: ReadonlyArray<readonly [number, string]>): void => {
+        for (const [i, url] of list) made.set(i, url);
+        if (made.size === SHIP_JETS.length) album.keep(ship.color, SHIP_JETS.map((_, i) => made.get(i)!));
+        setPictures((old) => SHIP_JETS.map((_, i) => list.find(([k]) => k === i)?.[1] ?? old[i] ?? ""));
+      };
       keep(first);
-      void liftCover();
+      void lift();
       const rest = shelf.slice(first.length);
       const next = (): void => {
         if (rest.length === 0) return;
@@ -560,6 +609,11 @@ export function useGame(): GameController {
     });
   }, []);
 
+  const sketch = useCallback((canvas: HTMLCanvasElement, step: number) => {
+    const game = engineRef.current;
+    if (game instanceof Flight3D) game.sketch(canvas, step);
+  }, []);
+
   const setJet = useCallback((jet: number) => {
     setShip((prev) => ({ ...prev, jet: clampIndex(jet, SHIP_JETS.length) }));
   }, []);
@@ -568,5 +622,5 @@ export function useGame(): GameController {
     setShip((prev) => ({ ...prev, color: clampIndex(color, SHIP_COLORS.length) }));
   }, []);
 
-  return { canvasRef, pictures, hud, phase, soundOn, quiet, resting, retry, ship, storyMax, endingInfo, endings, camMode, cycleCam, meta, buyUpgrade, plan, togglePlan, actions, toggleSound, setJet, setColor };
+  return { canvasRef, trial, sketch, pictures, hud, phase, soundOn, quiet, resting, retry, ship, storyMax, endingInfo, endings, camMode, cycleCam, meta, buyUpgrade, plan, togglePlan, actions, toggleSound, setJet, setColor };
 }

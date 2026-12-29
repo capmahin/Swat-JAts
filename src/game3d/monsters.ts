@@ -268,6 +268,7 @@ class Sculptor {
     const tones = [this.c.skin, this.c.belly, this.c.mouth];
     let made = 0;
     for (let k = 0; k < nz - 1; k += 1) {
+      yield;
       for (let j = 0; j < ny - 1; j += 1) {
         for (let i = 0; i < nx - 1; i += 1) {
           let [sx, sy, sz, n] = [0, 0, 0, 0];
@@ -295,6 +296,7 @@ class Sculptor {
       }
     }
     for (let k = 1; k < nz - 1; k += 1) {
+      yield;
       for (let j = 1; j < ny - 1; j += 1) {
         for (let i = 1; i < nx - 1; i += 1) {
           const inside = at(i, j, k) < 0;
@@ -318,7 +320,9 @@ class Sculptor {
     skin.setAttribute("aMark", new THREE.Float32BufferAttribute(this.mark, 2));
     skin.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(this.si, 4));
     skin.setAttribute("skinWeight", new THREE.Float32BufferAttribute(this.sw, 4));
+    yield;
     skin.setIndex(this.idx);
+    yield;
     skin.computeVertexNormals();
     yield;
     let wings: THREE.BufferGeometry | null = null;

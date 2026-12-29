@@ -25,7 +25,8 @@ import { Beads, carrierGeometry, rocketGeometry, rocketPaint } from "./rockets";
 import { MissileDeck } from "./deck";
 import { GlowPass, smallColor } from "./glow";
 import { DRONE_TIPS, Drones, MAX_DRONES } from "./drones";
-import { made } from "./ahead";
+import { breathe, made } from "./ahead";
+import { fitting, GpuClock, Memory, ROOM } from "./pace";
 import { VolumetricPass } from "./volumetric";
 import { Cockpit } from "./cockpit";
 import { bossFor, Lair, Monster, MONSTERS, type Beast, type MonsterKind } from "./monsters";
@@ -54,6 +55,8 @@ const V3 = THREE.Vector3;
 type V3 = THREE.Vector3;
 const BEST_KEY = "vectorline.best.v1";
 const PACE_KEY = "swatjats.pace.v1";
+/** Milliseconds for a picture below which a graphics chip has the strength for the full edge smoothing. */
+const QUICK = 6;
 const MAX_MARK = 7;
 const MAX_LASER = 10;
 const MISSILE_INTERVAL = [0, 2.7, 2.15, 1.75, 1.4, 1.1, 0.9, 0.72];
@@ -459,7 +462,7 @@ export class Flight3D {
   /** When the menu may prepare the next of them. */
   private nextT = 2;
   /** Waiting for their shaders. */
-  private readonly cold: Array<{ root: THREE.Object3D; age: number; done?: () => void }> = [];
+  private readonly cold: Array<{ root: THREE.Object3D; age: number; done?: () => void; idle?: () => boolean }> = [];
   /** Skins whose shaders are built, and the one that is being built for the craft in the menu. */
   private readonly worn = new Set<string>();
   private next = -1;
@@ -489,7 +492,17 @@ export class Flight3D {
   private H = 1;
   private scale = detail.scale;
   private slow = 0;
-  private fast = 0;
+  // Sharpness on computers, see tuneDesk().
+  private readonly clock: GpuClock | null;
+  private readonly memory = new Memory();
+  private place = "";
+  /** Sharpness that proved too much today, for each kind of craft. */
+  private readonly roofs = new Map<string, number>();
+  /** Share of late pictures lately and in this whole flight, its length in seconds, and the graphics time of a usual picture. */
+  private late = 0;
+  private lateAll = 0;
+  private span = 0;
+  private heavy = 0;
 
   private phase: Phase = "menu";
   private time = 0;
@@ -530,6 +543,9 @@ export class Flight3D {
   /** The short dark moment in which a ride goes on along another stretch of road. */
   private veil = 0;
   private menuT = 0;
+  /** Land is still being built after a jump to another place, and how far the menu's picture has come out of the dark since. */
+  private settling = false;
+  private dawn = 1;
 
   private readonly keys = new Set<string>();
   private throttle = 0;
@@ -693,6 +709,7 @@ export class Flight3D {
     // Asking for compile logs makes the browser wait for every shader in turn.
     this.renderer.debug.checkShaderErrors = import.meta.env.DEV && !location.search.includes("fast");
     this.renderer.toneMapping = THREE.NoToneMapping;
+    this.clock = detail.phone ? null : new GpuClock(this.renderer.getContext() as WebGL2RenderingContext);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = detail.phone ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
@@ -776,8 +793,8 @@ export class Flight3D {
   }
 
   /** Gets the shaders ready and starts the pictures. `tell` hears the share of the shaders that is done. */
-  public async open(tell: (share: number) => void): Promise<void> {
-    await this.prewarm(tell);
+  public async open(tell: (share: number) => void, pictures = true): Promise<void> {
+    await this.prewarm(tell, pictures);
     if (this.dead) return;
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
@@ -874,11 +891,28 @@ export class Flight3D {
     extras.scale.setScalar(1);
     this.camYaw = tour.bike.yaw;
     this.camReady = false;
-    this.world.stream(this.home.x, this.home.z, detail.phone ? 14 : 200);
-    this.world.town?.update(this.home.x, this.home.z, 99);
+    if (sailing) this.world.stream(this.home.x, this.home.z, detail.phone ? 14 : 200);
+    else this.settle(this.home);
+    this.world.town?.update(this.home.x, this.home.z, this.settling ? 2 : 99);
     (this.final.uniforms.uSmear.value as V3).set(0.5, 2.5, 0.075);
     this.orient();
     for (const p of this.dronePos) p.copy(this.pos);
+  }
+
+  /**
+   * Another place, all at once. A computer builds its land in small portions while the picture is still dark, so
+   * that nothing stops; only the loader has the time to do it in one go.
+   */
+  private settle(at: V3): void {
+    if (detail.phone || this.menuT === 0) return this.world.stream(at.x, at.z, detail.phone ? 14 : 200);
+    this.world.stream(at.x, at.z, 0);
+    this.settling = true;
+    this.dawn = 0;
+  }
+
+  /** The land close by, or the houses along the road, are still missing after such a jump. */
+  private get bare(): boolean {
+    return this.settling && (this.world.gap < 3 || (this.riding && this.world.town?.ready === false));
   }
 
   /** Streets, cars and wreckage are made once, the first time somebody rides. */
@@ -920,7 +954,7 @@ export class Flight3D {
   }
 
   /** Compiles every shader up front, so the first enemy or boss never stutters. */
-  private async prewarm(tell: (share: number) => void): Promise<void> {
+  private async prewarm(tell: (share: number) => void, pictures: boolean): Promise<void> {
     const tmp = new THREE.Group();
     for (const t of Object.keys(CHOIR_SPECS) as ChoirType[]) tmp.add(this.hangar.choir(t).root);
     const m = new Monster("bat", this.lair.cast("bat"), this.noise, this.world.shared);
@@ -929,7 +963,7 @@ export class Flight3D {
     // Wet skin is a shader of its own.
     const wet = new Monster("serpent", this.lair.cast("serpent"), this.noise, this.world.shared);
     this.spareMon.push(wet);
-    this.cold.push({ root: wet.root, age: -1 });
+    tmp.add(wet.root);
     this.lair.order("serpent");
     this.lair.order("bat");
     this.cockpit.root.visible = true;
@@ -937,6 +971,38 @@ export class Flight3D {
     this.cockpit.root.quaternion.copy(this.camera.quaternion);
     this.addBuoy(true);
     this.addPickup("power", this.pos, false);
+    // What only turns up on the water or in the street comes along when that is where the flight begins.
+    // Computers get all of it now, behind the cover, so that nothing heavy is left for the running menu.
+    const all = !detail.phone;
+    const jobs: Array<() => boolean> = [];
+    if (this.afloat || all) tmp.add((this.spareFin ??= new Razorfin(this.world.shared)).root);
+    if (all) {
+      for (const id of this.unknown.splice(0)) {
+        await breathe();
+        if (this.dead) return;
+        tmp.add(this.hangar.player(SHIP_JETS.findIndex((s) => s.id === id), this.color).root);
+      }
+      this.world.found();
+      this.hitTheRoad();
+      this.scouted = 2;
+      // The driver builds shaders for seconds. Meanwhile there is time for the bodies of all craft and the pieces of all cars.
+      jobs.push(() => this.tour!.learn());
+      for (const i of SHIP_JETS.keys()) jobs.push(() => {
+        this.lay(this.hangar.player(i, this.color));
+        return false;
+      });
+      // The hangar has lamps of its own, which makes other shaders. One of each kind of craft shows the driver all of them.
+      const kinds = new Map(SHIP_JETS.map((_, i) => [craftKind(i), i] as const).reverse());
+      kinds.set(craftKind(this.jet), this.jet);
+      if (pictures) for (const i of kinds.values()) {
+        await breathe();
+        if (this.dead) return;
+        void this.focus(i, this.color).catch(() => undefined);
+      }
+    }
+    const street = this.riding || all;
+    if (street) tmp.add(this.tour!.kit());
+    if (!this.riding && this.tour) this.tour.group.visible = false;
     tmp.position.copy(this.pos).addScaledVector(this.fwd, 60);
     this.scene.add(tmp);
     // Draw it all once into the real render target: drivers only finish a shader on first use.
@@ -947,35 +1013,116 @@ export class Flight3D {
         hidden.push(o);
       }
     });
+    const crowd = [tmp, this.cockpit.root, this.novaBall, ...this.buoys.map((b) => b.root), ...this.pickups.map((p) => p.mesh)];
     this.novaBall.visible = this.vortices.mesh.visible = this.poster.plate.visible = true;
     this.drones.show(1);
     this.debris.mesh.count = 1;
+    for (const t of [this.myTracers, this.foeTracers, this.boltMesh]) t.mesh.count = 1;
     this.rockets.count = this.carriers.count = this.beads.mesh.count = 1;
     this.world.showRain(true);
     this.camera.updateMatrixWorld();
-    await this.forge(tell);
+    await this.forge(tell, jobs);
     if (this.dead) return;
     this.world.vapour.render(this.renderer, this.camera);
-    this.renderer.setRenderTarget(this.composer.renderTarget1);
-    this.renderer.render(this.scene, this.camera);
-    this.renderer.setRenderTarget(null);
+    if (!detail.phone) {
+      // Timed as the menu looks, without the crowd that is only here to be warmed up.
+      for (const o of crowd) o.visible = false;
+      for (const o of hidden) o.frustumCulled = true;
+      this.world.showRain(false);
+      this.weigh();
+      this.world.showRain(true);
+      for (const o of hidden) o.frustumCulled = false;
+      for (const o of crowd) o.visible = true;
+    }
+    this.rehearse(true);
+    this.world.wake.warm(this.renderer);
     this.deck.warm(this.renderer, this.scene.environment);
     this.world.showRain(false);
+    for (const t of [this.myTracers, this.foeTracers, this.boltMesh]) t.mesh.count = 0;
     this.rockets.count = this.carriers.count = this.beads.mesh.count = 0;
     this.novaBall.visible = this.poster.plate.visible = false;
     this.drones.show(0);
     for (const o of hidden) o.frustumCulled = true;
     this.scene.remove(tmp);
+    if (street) this.tour!.unpack();
     this.cockpit.root.visible = false;
     this.clearField();
   }
 
+  /**
+   * Draws the scene once, unseen, everywhere a thing can show up later: in the picture, in its shadow and in
+   * the mirror of the water. The driver finishes a shader for each of them separately, and only when it is drawn. `far` also shows
+   * the mirror what is too far away for it now.
+   */
+  private rehearse(far = false): void {
+    const r = this.renderer;
+    r.setRenderTarget(this.composer.renderTarget1);
+    r.render(this.scene, this.camera);
+    r.setRenderTarget(null);
+    const y = this.camera.position.y;
+    // Under water there is no mirror.
+    this.camera.position.y = Math.max(y, this.world.mirror.level + 8);
+    this.world.reflect(r, this.camera, [], far);
+    this.camera.position.y = y;
+    this.camera.updateMatrixWorld();
+  }
+
+  /**
+   * Times a few pictures with the light edge smoothing. A chip that is quick at it can afford to draw every edge
+   * four times instead, which looks a touch finer but takes nearly twice as long.
+   */
+  private weigh(): void {
+    const known = this.memory.edges;
+    if (known) return this.smooth(known === "full" ? detail.samples : 0);
+    const gl = this.renderer.getContext();
+    this.smooth(0);
+    const dot = new Uint8Array(4);
+    let best = Infinity;
+    let until = Infinity;
+    // The first ones include work that is done only once, and a resting chip needs a moment to wake up.
+    for (let i = 0; i < 40 && (i < 5 || (performance.now() < until && best > QUICK * 0.7)); i += 1) {
+      const t = performance.now();
+      if (i === 1) until = t + 300;
+      this.composer.render(0);
+      this.renderer.setRenderTarget(null);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, dot);
+      best = Math.min(best, performance.now() - t);
+    }
+    if (import.meta.env.DEV) console.info("picture takes", best.toFixed(1), "ms");
+    this.memory.edges = best < QUICK ? "full" : "light";
+    if (best < QUICK) this.smooth(detail.samples);
+  }
+
+  /** Edges drawn several times by the graphics chip, or smoothed afterwards by the last pass (0). */
+  private smooth(samples: number): void {
+    for (const t of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+      if (t.samples === samples) continue;
+      t.samples = samples;
+      t.dispose();
+    }
+    const { defines } = this.final.material;
+    if (samples) delete defines.SMOOTH;
+    else defines.SMOOTH = 1;
+    this.final.material.needsUpdate = true;
+  }
+
   /** Hands all shaders of the scene to the driver at once. It works on several side by side, and the page stays awake meanwhile. */
-  private async forge(tell: (share: number) => void): Promise<void> {
+  private async forge(tell: (share: number) => void, jobs: Array<() => boolean> = []): Promise<void> {
     const r = this.renderer;
     // Shaders depend on the target they are drawn into.
     r.setRenderTarget(this.composer.renderTarget1);
-    r.compile(this.scene, this.camera);
+    let from = performance.now();
+    // In small portions, so that the page stays awake.
+    for (const o of [...this.scene.children].flatMap((c) => (c.children.length > 1 && c.children.length < 40 ? c.children : [c]))) {
+      if (performance.now() - from > 25) {
+        r.setRenderTarget(null);
+        await breathe(0);
+        if (this.dead) return;
+        r.setRenderTarget(this.composer.renderTarget1);
+        from = performance.now();
+      }
+      r.compile(o, this.camera, this.scene);
+    }
     // The passes that finish every picture keep their materials to themselves.
     const passes = new THREE.Scene();
     const flat = new THREE.PlaneGeometry(2, 2);
@@ -986,17 +1133,26 @@ export class Flight3D {
     r.setRenderTarget(null);
     passes.clear();
     passes.add(new THREE.Mesh(flat, this.final.material));
+    if (!detail.phone) {
+      const { uniforms, vertexShader, fragmentShader } = this.final.material;
+      passes.add(new THREE.Mesh(flat, new THREE.ShaderMaterial({ defines: { SMOOTH: 1 }, uniforms, vertexShader, fragmentShader })));
+    }
     r.compile(passes, this.camera);
     flat.dispose();
     const all = (r.info.programs ?? []) as unknown as Array<{ isReady(): boolean }>;
     const total = Math.max(1, all.length);
     let open = [...all];
     const until = performance.now() + 25000;
-    while (!this.dead && performance.now() < until) {
+    const work = Math.max(1, jobs.length);
+    while (!this.dead && (jobs.length > 0 || performance.now() < until)) {
       open = open.filter((p) => !p.isReady());
-      tell(1 - open.length / total);
-      if (open.length === 0) return;
-      await new Promise((done) => window.setTimeout(done, 30));
+      tell(Math.min(1 - open.length / total, jobs.length ? 1 - (0.5 * jobs.length) / work : 1));
+      if (open.length === 0 && jobs.length === 0) return;
+      // A job that is not finished comes round again.
+      if (jobs.length > 0) {
+        if (!jobs[0]()) jobs.shift();
+        await breathe();
+      } else await new Promise((done) => window.setTimeout(done, 30));
     }
   }
 
@@ -1089,6 +1245,8 @@ export class Flight3D {
     const soft = (target: { setSize(w: number, h: number): void }, share: number): void => target.setSize(this.W * ratio * share, this.H * ratio * share);
     if (!detail.phone) soft(this.bloom, detail.bloom);
     soft(this.world.mirror, detail.mirror);
+    // It is empty now, so the next picture has to fill it again, not the one after.
+    if (!detail.phone) this.odd = false;
     soft(this.world.vapour, detail.clouds);
     // The start screen always prints at full sharpness; in flight it is left alone.
     if (this.phase === "menu" || first) this.poster.resize(this.W, this.H);
@@ -1438,7 +1596,8 @@ export class Flight3D {
     this.wings = 0;
     this.craft.root.visible = true;
     this.goHome();
-    this.world.stream(this.home.x, this.home.z, 200);
+    if (detail.phone) this.world.stream(this.home.x, this.home.z, 200);
+    else this.settle(this.home);
     this.lap = 0;
     this.look(this.riding ? BIKE_SKIES[0] : 0, true);
     this.sfx.stopAmbience();
@@ -1500,7 +1659,7 @@ export class Flight3D {
       if (this.afloat) this.warmBoat();
       // The street has a sky of its own; everybody else keeps theirs.
       if ((was === "bike") !== this.riding) {
-        if (!this.riding) this.world.stream(this.home.x, this.home.z, detail.phone ? 14 : 200);
+        if (!this.riding) this.settle(this.home);
         this.lap = 0;
         this.look(this.riding ? BIKE_SKIES[0] : 0, true);
       }
@@ -1527,6 +1686,11 @@ export class Flight3D {
   public async focus(jet: number, color: number): Promise<void> {
     const craft = this.hangar.player(jet, color);
     await warmPortrait(this.renderer, craft, this.scene.environment);
+    this.lay(craft);
+  }
+
+  /** Puts a craft aside that was only built to have its parts ready. */
+  private lay(craft: Craft): void {
     craft.boat?.dispose();
     for (const f of craft.flames) (f.material as THREE.Material).dispose();
   }
@@ -3403,7 +3567,8 @@ export class Flight3D {
       return;
     }
     const was = this.veil;
-    this.veil -= dt;
+    // Dark until the land around the new place stands.
+    if (was >= 0.45 || !this.bare) this.veil -= dt;
     if (was < 0.45 || this.veil >= 0.45 || !over || !this.alive) return;
     const move = this.tour!.shift(next);
     this.pos.copy(bike.pos);
@@ -3423,8 +3588,8 @@ export class Flight3D {
     this.fx.clear();
     this.debris.clear();
     this.vortices.clear();
-    this.world.stream(this.pos.x, this.pos.z, detail.phone ? 14 : 60);
-    this.world.town?.update(this.pos.x, this.pos.z, 99);
+    this.settle(this.pos);
+    this.world.town?.update(this.pos.x, this.pos.z, this.settling ? 2 : 99);
   }
 
   private wheel(dt: number, free: boolean): void {
@@ -3475,7 +3640,7 @@ export class Flight3D {
     const tour = this.tour!;
     if (tour.learn()) return;
     this.scouted = 2;
-    if (!this.riding) this.cold.push({ root: tour.kit(), age: -1, done: () => tour.unpack() });
+    if (!this.riding) this.cold.push({ root: tour.kit(), age: -1, done: () => tour.unpack(), idle: () => !this.riding });
   }
 
   /**
@@ -3488,10 +3653,11 @@ export class Flight3D {
       this.nextT = this.menuT + 1.2;
       const id = this.unknown.shift();
       const i = SHIP_JETS.findIndex((s) => s.id === id);
-      if (i !== this.jet) this.cold.push({ root: this.hangar.player(i, this.color).root, age: -1 });
+      if (i !== this.jet) this.cold.push({ root: this.hangar.player(i, this.color).root, age: -1, idle: () => true });
     }
     if (this.scouted < 2 && this.unknown.length === 0 && this.cold.length === 0 && this.phase === "menu" && this.menuT > this.nextT) this.scout();
-    const c = this.cold[0];
+    // What this flight has no use for waits until the player is back in the menu.
+    const c = this.phase === "menu" ? this.cold[0] : this.cold.find((x) => !x.idle?.());
     if (!c) return;
     const r = this.renderer;
     if (c.age < 0) {
@@ -3512,13 +3678,18 @@ export class Flight3D {
       }
     });
     if (!ready && (c.age += dt) < 8) return;
-    this.cold.shift();
+    this.cold.splice(this.cold.indexOf(c), 1);
     c.root.position.copy(this.camera.position).addScaledVector(this.camera.getWorldDirection(this.b), 80);
+    const culled: THREE.Object3D[] = [];
+    c.root.traverse((o) => {
+      if (!o.frustumCulled) return;
+      o.frustumCulled = false;
+      culled.push(o);
+    });
     this.scene.add(c.root);
-    r.setRenderTarget(this.composer.renderTarget1);
-    r.render(this.scene, this.camera);
-    r.setRenderTarget(null);
+    this.rehearse();
     this.scene.remove(c.root);
+    for (const o of culled) o.frustumCulled = true;
     c.done?.();
   }
 
@@ -3887,7 +4058,9 @@ export class Flight3D {
     // can't hold 60 looks smoother at an even 30 than at a restless 45.
     if (detail.phone && raw < (this.half ? 0.026 : 0.01)) return;
     this.last = now;
+    this.clock?.start();
     this.step(clamp(raw, 0, 0.05));
+    this.clock?.stop();
     this.tune(raw);
   };
 
@@ -3904,8 +4077,14 @@ export class Flight3D {
         this.updateShots(dt);
       }
     }
-    if (this.low) this.world.stream(this.pos.x - Math.sin(this.yaw) * 400, this.pos.z - Math.cos(this.yaw) * 400, 1);
-    else this.world.stream(this.pos.x + this.fwd.x * 500, this.pos.z + this.fwd.z * 500, 1);
+    const land = this.settling ? 0 : 1;
+    if (this.low) this.world.stream(this.pos.x - Math.sin(this.yaw) * 400, this.pos.z - Math.cos(this.yaw) * 400, land);
+    else this.world.stream(this.pos.x + this.fwd.x * 500, this.pos.z + this.fwd.z * 500, land);
+    if (this.settling) {
+      this.world.hurry(7);
+      this.settling = this.world.gap < Infinity || this.bare;
+    }
+    this.dawn = this.bare ? 0 : Math.min(1, this.dawn + dt * 2.5);
     if (this.afloat || this.foes.some((f) => f.lev?.spec.home === "sea")) this.world.horizon.scan(this.pos.x, this.pos.z, 2);
     this.lair.work(2.5);
     this.thaw(dt);
@@ -3984,7 +4163,7 @@ export class Flight3D {
     this.deck.render(this.renderer, this.scene.environment, this.input, this.phase === "playing", this.rackPick, this.rackT.map((t, i) => 1 - Math.max(0, t) / RACK[i].reload), this.time, dt, this.calm.matches, phone ? this.tick % detail.deckEvery !== 1 : this.odd);
     if (menu) {
       const gone = this.pos.distanceTo(this.home) / this.speed;
-      u.uExposure.value = this.exposure * clamp(Math.min(gone + 0.15, LAP / this.speed - gone), 0, 1);
+      u.uExposure.value = this.exposure * clamp(Math.min(gone + 0.15, LAP / this.speed - gone), 0, 1) * this.dawn;
       if (this.poster.stale && this.menuT > 0.5) this.wallpaper();
     } else u.uExposure.value = this.exposure * (this.veil > 0 ? clamp(Math.abs(this.veil - 0.45) * 3.6 - 0.35, 0, 1) : 1);
     if (phone) this.world.aim(this.camera);
@@ -4293,13 +4472,56 @@ export class Flight3D {
   private tune(raw: number): void {
     if ((this.phase !== "playing" && this.phase !== "menu") || document.hidden || raw > 0.25) return;
     if (detail.phone) return this.tunePhone(raw);
-    if (raw > 0.0195) this.slow += raw > 0.0225 ? 1.5 : 1;
-    else this.slow = Math.max(0, this.slow - 0.5);
-    this.fast = raw < 0.0125 ? this.fast + 1 : Math.max(0, this.fast - 4);
-    if (this.slow > 45 && this.scale > 0.5) this.scale = Math.max(0.5, this.scale - 0.1);
-    else if (this.fast > 900 && this.scale < 1) this.scale = Math.min(1, this.scale + 0.1);
-    else return;
-    this.slow = this.fast = 0;
+    this.tuneDesk(raw);
+  }
+
+  /**
+   * Computers: when pictures come late, one step down to what the graphics chip can manage. Never up again during
+   * a flight, as every change is a small hitch; a flight with time to spare lets the next one start sharper.
+   */
+  private tuneDesk(raw: number): void {
+    const clock = this.clock!;
+    const full = this.W * this.H * Math.min(window.devicePixelRatio || 1, detail.ratio) ** 2;
+    const place = `${this.phase === "menu" ? "menu-" : ""}${craftKind(this.jet)}`;
+    if (place !== this.place) {
+      if (this.place && this.span > 8) {
+        const room = this.heavy > 0 ? fitting(this.scale, this.heavy, detail.least) : this.lateAll / this.span < 0.01 ? 1 : 0;
+        const roof = (this.roofs.get(this.place) ?? 2) - 0.05;
+        this.memory.set(this.place, Math.max(this.scale, Math.min(room, this.scale + 0.1, roof)), full);
+        // So much time left that all edges could be drawn four times: that begins with the next visit.
+        if (this.heavy > 0 && this.scale >= 1 && this.heavy < ROOM / 2.2) this.memory.edges = "full";
+      }
+      this.place = place;
+      this.span = this.late = this.lateAll = 0;
+      return this.sharpen(this.memory.get(place, full, detail.least) ?? this.scale, 1.2);
+    }
+    if ((this.rest -= raw) > 0) return;
+    const late = raw > 0.0195 ? raw : 0;
+    this.span += raw;
+    this.lateAll += late;
+    this.late += ((late ? 1 : 0) - this.late) * Math.min(1, raw * 2.5);
+    this.heavy = this.heavy ? this.heavy + (clock.ms - this.heavy) * Math.min(1, raw * 0.4) : clock.ms;
+    if (this.late < 0.15 || this.scale <= detail.least) return;
+    // Late although the graphics chip has time to spare: fewer pixels would not help.
+    if (clock.ms > 0 && clock.ms < 10.5) return;
+    if (this.composer.renderTarget1.samples > 0) {
+      // The costly edges go first: that saves the most and shows the least.
+      this.memory.edges = "light";
+      this.smooth(0);
+      return this.sharpen(this.scale, 2.5);
+    }
+    this.roofs.set(place, this.scale);
+    const next = clock.ms > 0 ? Math.min(this.scale - 0.05, fitting(this.scale, clock.ms, detail.least)) : this.scale - 0.1;
+    this.sharpen(Math.max(detail.least, next), 1.5);
+    this.memory.set(place, this.scale, full);
+  }
+
+  private sharpen(scale: number, rest: number): void {
+    this.rest = rest;
+    this.late = this.heavy = 0;
+    this.clock?.reset();
+    if (Math.abs(scale - this.scale) < 0.01) return;
+    this.scale = scale;
     this.resize();
   }
 
@@ -4384,6 +4606,39 @@ export class Flight3D {
     out.applyMatrix4(this.camera.projectionMatrix);
     out.set((out.x * 0.5 + 0.5) * this.W, (0.5 - out.y * 0.5) * this.H, 0);
     return front;
+  }
+
+  /**
+   * Paints everything a flight can show over its picture onto a canvas nobody sees: outside, with a full charge,
+   * and in the cockpit. The browser prepares its brushes the first time each is used, and that takes a while.
+   */
+  public sketch(canvas: HTMLCanvasElement, step: number): void {
+    const g = canvas.getContext("2d");
+    if (!g || this.dead || this.phase !== "menu") return;
+    const { canvas: real } = this.g;
+    if (canvas.width !== real.width || canvas.height !== real.height) [canvas.width, canvas.height] = [real.width, real.height];
+    g.setTransform(this.g.getTransform());
+    const { g: brush, phase, alive, charge, camMode, banner, floats, foes, lock, lockT, mouse } = this;
+    // One enemy ahead, held in the sights, and one behind, with an arrow pointing at it.
+    const ahead = { pos: this.camera.getWorldDirection(new V3()).multiplyScalar(300).add(this.camera.position), r: 9, hp: 2, maxHp: 3, name: "BANDIT", model: "MIG-29", boss: false } as Foe;
+    const behind = { ...ahead, pos: this.camera.getWorldDirection(new V3()).multiplyScalar(-300).add(this.camera.position) } as Foe;
+    Object.assign(this, { foes: [ahead, behind], lock: ahead, lockT: step === 1 ? LOCK_TIME / 2 : LOCK_TIME, mouse: { ...mouse, on: true, x: this.W * 0.4, y: this.H * 0.4 } });
+    Object.assign(this, { g, phase: "playing", alive: true, charge: step === 1 ? 0.4 : 1, camMode: step === 3 ? 3 : 0 });
+    // Fading in first, which takes brushes of its own.
+    this.banner = { title: "READY", sub: "TAKE-OFF", t: step === 1 ? 0.1 : 1, life: 3, color: "#c8f8ff" };
+    this.floats = [{ text: "READY", color: "#ffd76a", size: 14, t: step === 1 ? 1.9 : 0.1, life: 2, world: null }];
+    // The menu's camera looks at the craft from the side, where the gunsight would be out of the picture.
+    this.project = (at, out) => {
+      out.set(this.W * 0.5, this.H * 0.45, 0.5);
+      return at !== behind.pos;
+    };
+    try {
+      this.drawOverlay(0);
+    } catch (error) {
+      console.warn("The instruments could not be tried out.", error);
+    }
+    Reflect.deleteProperty(this, "project");
+    Object.assign(this, { g: brush, phase, alive, charge, camMode, banner, floats, foes, lock, lockT, mouse });
   }
 
   private drawOverlay(dt: number): void {

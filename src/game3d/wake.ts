@@ -117,6 +117,12 @@ export class Wake {
     renderer.setClearColor(this.back, alpha);
   }
 
+  /** Draws the empty map once, so that the first foam finds its shader ready. */
+  public warm(renderer: THREE.WebGLRenderer): void {
+    this.render(renderer, 0, 0, 0, true);
+    this.uniforms.uWakeAt.value.z = 0;
+  }
+
   public clear(): void {
     this.at.fill(-1e5);
     this.until = -1;

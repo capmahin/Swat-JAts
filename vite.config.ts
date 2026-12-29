@@ -71,6 +71,7 @@ export default defineConfig(({ mode }) => {
   const crazy = mode === "crazygames";
   return {
     plugins: [react(), tailwindcss(), viteSingleFile(), coverFirst, crazy && crazyPage],
+    define: { __BUILD__: JSON.stringify(Date.now().toString(36)) },
     publicDir: crazy ? "crazygames/public" : "public",
     build: { outDir: crazy ? "dist-crazygames" : "dist" },
     css: crazy

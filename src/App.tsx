@@ -21,6 +21,7 @@ import {
   WeaponButtons,
 } from "./components/ui";
 import { CockpitPanels } from "./components/cockpit";
+import { Rehearsal } from "./components/rehearsal";
 import { goWide, TouchPad, TurnPhone, usePortrait, useRightDevice, useTouch } from "./components/touch";
 import { HOSTED, page } from "./game/sideways";
 import { CRAZY, TITLE } from "./game/edition";
@@ -67,7 +68,7 @@ function ScreenIcon({ full }: { full: boolean }): React.ReactNode {
 }
 
 export default function App() {
-  const { canvasRef, pictures, hud, phase, soundOn, ship, storyMax, endingInfo, endings, camMode, cycleCam, meta, buyUpgrade, plan, togglePlan, actions, quiet, resting, retry, toggleSound, setJet, setColor } = useGame();
+  const { canvasRef, trial, sketch, pictures, hud, phase, soundOn, ship, storyMax, endingInfo, endings, camMode, cycleCam, meta, buyUpgrade, plan, togglePlan, actions, quiet, resting, retry, toggleSound, setJet, setColor } = useGame();
   const [storyOpen, setStoryOpen] = useState(false);
   const [upgradesOpen, setUpgradesOpen] = useState(false);
   const [isFull, setIsFull] = useState(false);
@@ -334,6 +335,8 @@ export default function App() {
         {upgradesOpen ? (
           <UpgradesOverlay meta={meta} onBuy={buyUpgrade} onClose={() => setUpgradesOpen(false)} />
         ) : null}
+
+        {trial > 0 ? <Rehearsal step={trial} kind={craftKind(ship.jet)} sketch={sketch} /> : null}
 
         {/* While an ad loads or plays, nothing underneath can be pressed. */}
         {resting ? <div className="absolute inset-0 z-50 flex items-center justify-center bg-void/80 text-[19px] font-bold" role="status">Next flight in a moment</div> : null}

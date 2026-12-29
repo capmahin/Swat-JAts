@@ -1069,6 +1069,8 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
   /** One of everything the street is drawn with, so that its shaders can be made ready ahead of time. */
   public kit(): THREE.Group {
     const out = new THREE.Group();
+    this.wrecks.pose(true);
+    this.bits.pose(true);
     const town = this.host.world.town;
     const all = [this.columns, this.wrecks.mesh, this.bits.mesh, ...this.streets.group.children, ...(town?.group.children ?? [])] as THREE.Mesh[];
     const seen = new Set<THREE.Material>();
@@ -1091,7 +1093,8 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
   /** The pieces go back to where they belong once the kit has been drawn. */
   public unpack(): void {
     this.group.add(this.wrecks.mesh, this.bits.mesh);
-    this.wrecks.mesh.visible = this.bits.mesh.visible = false;
+    this.wrecks.pose(false);
+    this.bits.pose(false);
   }
 
   /** On to another stretch of the road, in the same lane, with everybody around. Returns how far that was. */

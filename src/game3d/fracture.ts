@@ -40,22 +40,41 @@ export function shatter(geo: THREE.BufferGeometry, n: number, seed: number, inne
   const r = dice(seed);
   const cells = Array.from({ length: n }, () => new V3(min.x + r() * (max.x - min.x), min.y + (0.1 + r() * 0.85) * (max.y - min.y), min.z + r() * (max.z - min.z)));
   const at = (i: number): Corner => [p.getX(i), p.getY(i), p.getZ(i), q.getX(i), q.getY(i), q.getZ(i), kind?.getX(i) ?? 0];
+  const corners = Array.from({ length: p.count }, (_, i) => at(i));
+  // A triangle with all corners nearest to the same point lies in that cell as a whole. Only the others need a knife.
+  const home = corners.map((v) => {
+    let [best, near] = [Infinity, 0];
+    for (let j = 0; j < n; j += 1) {
+      const c = cells[j];
+      const far = (v[0] - c.x) ** 2 + (v[1] - c.y) ** 2 + (v[2] - c.z) ** 2;
+      if (far < best) [best, near] = [far, j];
+    }
+    return near;
+  });
   const out: Shard[] = [];
-  for (const c of cells) {
+  for (const [me, c] of cells.entries()) {
     const walls = cells.filter((o) => o !== c).map((o) => {
       const d = new V3().subVectors(o, c).normalize();
       return { d, k: d.dot(new V3().addVectors(o, c).multiplyScalar(0.5)), rim: [] as V3[] };
     });
     const tri: Corner[] = [];
     for (let i = 0; i < p.count; i += 3) {
-      let poly: Corner[] = [at(i), at(i + 1), at(i + 2)];
+      const whole = home[i] === home[i + 1] && home[i] === home[i + 2];
+      if (whole) {
+        if (home[i] === me) tri.push(corners[i], corners[i + 1], corners[i + 2]);
+        continue;
+      }
+      let poly: Corner[] = [corners[i], corners[i + 1], corners[i + 2]];
       for (const w of walls) {
-        const far = poly.map((v) => v[0] * w.d.x + v[1] * w.d.y + v[2] * w.d.z - w.k);
-        if (far.every((f) => f <= 0)) continue;
-        if (far.every((f) => f > 0)) {
+        // Nearly every triangle lies fully on one side of a wall.
+        let beyond = 0;
+        for (let j = 0; j < poly.length; j += 1) if (poly[j][0] * w.d.x + poly[j][1] * w.d.y + poly[j][2] * w.d.z - w.k > 0) beyond += 1;
+        if (beyond === 0) continue;
+        if (beyond === poly.length) {
           poly = [];
           break;
         }
+        const far = poly.map((v) => v[0] * w.d.x + v[1] * w.d.y + v[2] * w.d.z - w.k);
         const next: Corner[] = [];
         poly.forEach((v, j) => {
           const o = (j + 1) % poly.length;
@@ -184,6 +203,8 @@ export class Wreckage {
   private readonly m = new THREE.Matrix4();
   private readonly one = new V3(1, 1, 1);
   private readonly tone = new THREE.Color();
+  /** One piece that is never thrown. It gives the mesh its colours, and shows itself when shaders are made ready. */
+  private spare = -1;
 
   constructor(material: THREE.Material, private readonly sorts: number, private readonly cut: (kind: number) => Shard[]) {
     this.mesh = new THREE.BatchedMesh(MOST, TRIS, TRIS, material);
@@ -202,6 +223,14 @@ export class Wreckage {
     return false;
   }
 
+  /** Shows the spare piece, so that the driver meets this mesh as it will look once something breaks. */
+  public pose(on: boolean): void {
+    if (this.spare < 0) this.learn();
+    this.mesh.setVisibleAt(this.spare, on);
+    this.mesh.perObjectFrustumCulled = !on;
+    this.mesh.visible = on || this.live.length > 0;
+  }
+
   /** The pieces of one kind, cut the first time somebody asks for them. */
   private pieces(kind: number): Piece[] {
     const known = this.kinds[kind];
@@ -213,9 +242,9 @@ export class Wreckage {
       return { id, at: s.at, half: s.half };
     }));
     if (first) {
-      const spare = this.mesh.addInstance(made[0].id);
-      this.mesh.setColorAt(spare, this.tone.set("#ffffff"));
-      this.mesh.setVisibleAt(spare, false);
+      this.spare = this.mesh.addInstance(made[0].id);
+      this.mesh.setColorAt(this.spare, this.tone.set("#ffffff"));
+      this.mesh.setVisibleAt(this.spare, false);
     }
     return made;
   }

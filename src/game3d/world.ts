@@ -4,6 +4,7 @@
  */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { made } from "./ahead";
 import { AIR, AIR_FN, installAir, SKY_FN, type Sky, skyTexture, solveSky, writeSky } from "./atmosphere";
 import { Cloudscape, SHADE_FN } from "./cloudscape";
 import { Pool, settled, Sheets } from "./bundle";
@@ -12,10 +13,10 @@ import { Mirror } from "./mirror";
 import { lit } from "./lights";
 import type { Bump } from "./riding";
 import { DECK, LAMP_HEAD, lampGeometry, meterUv, railGeometry, ROAD_Y, roadDistance, roadIndex, roadInTile, roadPlace, roadPoint, Traffic } from "./roads";
-import { asphalt, brick, grass, type Pbr, rock, rust, sand, treeAtlas } from "./surfaces";
+import type { Pbr } from "./surfaces";
 import { groundHeight, SEG, TILE, tileHeights } from "./terrain";
 import { Clouds } from "./clouds";
-import { fbm, hash2, waveTile } from "./textures";
+import { fbm, hash2 } from "./textures";
 import { cleared, Town } from "./town";
 import { MAX_BEAMS } from "./volumetric";
 import { Horizon } from "./varnish";
@@ -539,9 +540,9 @@ export class World {
     this.u = {
       uZenith: v3(), uHorizon: v3(), uGlow: v3(), uSun: v3(), uSea: v3(), uLight: v3(), uCloud: v3(), uShade: v3(),
       uFog: { value: 0.0004 }, uTime: { value: 0 }, uStars: { value: 0 }, uFlash: { value: 0 }, uRain: { value: 0 }, uSnow: { value: 0 }, uFlakes: { value: 0 }, uLamps: { value: 1 }, uNoise: { value: noise },
-      uMirror: this.mirror.texture, uMirrorM: this.mirror.matrix, uWaves: { value: waveTile() }, uCover: { value: 0.5 }, uRush: v3(), uSky: { value: this.skyTex }, uCloudY: { value: 560 }, uSwell: { value: 1.5 }, uChop: { value: 0 }, uRidge: { value: this.horizon.texture }, uLevel: { value: 0 }, ...this.wake.uniforms, ...AIR,
+      uMirror: this.mirror.texture, uMirrorM: this.mirror.matrix, uWaves: { value: made("waves") }, uCover: { value: 0.5 }, uRush: v3(), uSky: { value: this.skyTex }, uCloudY: { value: 560 }, uSwell: { value: 1.5 }, uChop: { value: 0 }, uRidge: { value: this.horizon.texture }, uLevel: { value: 0 }, ...this.wake.uniforms, ...AIR,
     };
-    const surf = (this.surf = { rock: rock(), grass: grass(), sand: sand(), asphalt: asphalt(), rust: rust(), brick: brick() });
+    const surf = (this.surf = { rock: made("rock"), grass: made("grass"), sand: made("sand"), asphalt: made("asphalt"), rust: made("rust"), brick: made("brick") });
     scene.fog = this.fog;
     scene.add(this.group, this.hemi, this.sun, this.sun.target);
     this.sun.castShadow = true;
@@ -735,7 +736,7 @@ export class World {
     stone.computeVertexNormals();
     this.boulderGeo = stone;
 
-    this.treeMat = new THREE.MeshStandardMaterial({ map: treeAtlas(), roughness: 0.9, alphaTest: 0.42, side: THREE.DoubleSide, envMapIntensity: 1.15, color: "#c6cbbd" });
+    this.treeMat = new THREE.MeshStandardMaterial({ map: made("trees"), roughness: 0.9, alphaTest: 0.42, side: THREE.DoubleSide, envMapIntensity: 1.15, color: "#c6cbbd" });
     this.treeMat.alphaToCoverage = true;
     this.treeMat.onBeforeCompile = (sh) => {
       sh.uniforms.uTime = this.u.uTime;

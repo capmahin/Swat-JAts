@@ -25,7 +25,7 @@ import { Beads, carrierGeometry, rocketGeometry, rocketPaint } from "./rockets";
 import { MissileDeck } from "./deck";
 import { GlowPass, smallColor } from "./glow";
 import { DRONE_TIPS, Drones, MAX_DRONES } from "./drones";
-import { hullSurface, noiseTile } from "./textures";
+import { made } from "./ahead";
 import { VolumetricPass } from "./volumetric";
 import { Cockpit } from "./cockpit";
 import { bossFor, Lair, Monster, MONSTERS, type Beast, type MonsterKind } from "./monsters";
@@ -418,7 +418,7 @@ export class Flight3D {
   private readonly pmrem: THREE.PMREMGenerator;
   private envTarget: THREE.WebGLRenderTarget | null = null;
   private envTimer = -1;
-  private readonly noise = noiseTile();
+  private readonly noise = made("noise");
   private readonly world: World;
   private readonly hangar: Hangar;
   private readonly fx = new Particles(this.noise);
@@ -697,7 +697,7 @@ export class Flight3D {
     this.renderer.shadowMap.type = detail.phone ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
     this.world = new World(this.scene, this.noise);
-    this.hangar = new Hangar(hullSurface(false), hullSurface(true), this.noise, this.world.shared);
+    this.hangar = new Hangar(made("hull"), made("rustyHull"), this.noise, this.world.shared);
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
 
     this.rockets = new THREE.InstancedMesh(
@@ -770,10 +770,15 @@ export class Flight3D {
     this.world.stream(this.home.x, this.home.z, 200);
     if (detail.phone) this.startPace();
     this.resize();
-    this.prewarm();
     this.listen();
     this.hud(true);
     if (import.meta.env.DEV) (window as unknown as { __vectorline?: unknown }).__vectorline = this;
+  }
+
+  /** Gets the shaders ready and starts the pictures. `tell` hears the share of the shaders that is done. */
+  public async open(tell: (share: number) => void): Promise<void> {
+    await this.prewarm(tell);
+    if (this.dead) return;
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -915,7 +920,7 @@ export class Flight3D {
   }
 
   /** Compiles every shader up front, so the first enemy or boss never stutters. */
-  private prewarm(): void {
+  private async prewarm(tell: (share: number) => void): Promise<void> {
     const tmp = new THREE.Group();
     for (const t of Object.keys(CHOIR_SPECS) as ChoirType[]) tmp.add(this.hangar.choir(t).root);
     const m = new Monster("bat", this.lair.cast("bat"), this.noise, this.world.shared);
@@ -948,6 +953,8 @@ export class Flight3D {
     this.rockets.count = this.carriers.count = this.beads.mesh.count = 1;
     this.world.showRain(true);
     this.camera.updateMatrixWorld();
+    await this.forge(tell);
+    if (this.dead) return;
     this.world.vapour.render(this.renderer, this.camera);
     this.renderer.setRenderTarget(this.composer.renderTarget1);
     this.renderer.render(this.scene, this.camera);
@@ -961,6 +968,36 @@ export class Flight3D {
     this.scene.remove(tmp);
     this.cockpit.root.visible = false;
     this.clearField();
+  }
+
+  /** Hands all shaders of the scene to the driver at once. It works on several side by side, and the page stays awake meanwhile. */
+  private async forge(tell: (share: number) => void): Promise<void> {
+    const r = this.renderer;
+    // Shaders depend on the target they are drawn into.
+    r.setRenderTarget(this.composer.renderTarget1);
+    r.compile(this.scene, this.camera);
+    // The passes that finish every picture keep their materials to themselves.
+    const passes = new THREE.Scene();
+    const flat = new THREE.PlaneGeometry(2, 2);
+    for (const owner of [this.world.vapour, this.rays, this.bloom, this.world.wake, this.deck]) {
+      for (const m of Object.values(owner).flat()) if (m instanceof THREE.ShaderMaterial) passes.add(new THREE.Mesh(flat, m));
+    }
+    r.compile(passes, this.camera);
+    r.setRenderTarget(null);
+    passes.clear();
+    passes.add(new THREE.Mesh(flat, this.final.material));
+    r.compile(passes, this.camera);
+    flat.dispose();
+    const all = (r.info.programs ?? []) as unknown as Array<{ isReady(): boolean }>;
+    const total = Math.max(1, all.length);
+    let open = [...all];
+    const until = performance.now() + 25000;
+    while (!this.dead && performance.now() < until) {
+      open = open.filter((p) => !p.isReady());
+      tell(1 - open.length / total);
+      if (open.length === 0) return;
+      await new Promise((done) => window.setTimeout(done, 30));
+    }
   }
 
   private look(index: number, instant: boolean): void {

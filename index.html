@@ -13,8 +13,28 @@
     <style>
       body { margin: 0; background: #2a1420; }
       #cover { position: fixed; inset: 0; z-index: 100; background: #2a1420; transition: opacity 0.5s; }
-      #cover img { width: 100%; height: 100%; object-fit: cover; }
-      #cover span { position: absolute; left: 50%; bottom: 3.5%; transform: translateX(-50%) skewX(-8deg); white-space: nowrap; padding: 0.35em 1em; font: 700 clamp(17px, 2vw, 26px) "Saira Variable", system-ui, sans-serif; color: #0a0913; background: #ffd34f; border: 3px solid #0a0913; box-shadow: 5px 5px 0 #0a0913; visibility: hidden; }
+      /* The lettering keeps its distance from the lower edge, where the loader is. */
+      #cover img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 100%; }
+      #cover::after { content: ""; position: absolute; inset: auto 0 0; height: 26%; background: linear-gradient(transparent, rgba(8, 5, 14, 0.8)); pointer-events: none; }
+      #load { --ink: #0a0913; --h: clamp(12px, 2.7vh, 28px); position: absolute; z-index: 1; left: 50%; bottom: max(4%, 11px); width: min(900px, 78vw); transform: translateX(-50%); font: 700 clamp(14px, 2.7vh, 27px) "Saira Variable", system-ui, sans-serif; color: #fff3d6; transition: opacity 0.2s; }
+      #load p { display: flex; align-items: flex-end; justify-content: space-between; margin: 0 0 clamp(8px, 1.9vh, 20px); text-shadow: 2px 2px 0 var(--ink); }
+      #load em { font-style: normal; transform: skewX(-8deg); }
+      #load b { display: inline-block; font-size: clamp(26px, 6.2vh, 64px); font-weight: 800; line-height: 0.8; color: #ffd34f; transform: skewX(-8deg); text-shadow: 3px 3px 0 var(--ink); font-variant-numeric: tabular-nums; }
+      #load .lane { position: relative; height: var(--h); }
+      #load .bar { position: absolute; inset: 0; overflow: hidden; border: 3px solid var(--ink); box-shadow: 4px 4px 0 var(--ink); background: rgba(255, 214, 150, 0.24); transform: skewX(-20deg); }
+      /* The trail of the missile, dotted like the lettering above. */
+      #load .bar i { position: absolute; inset: 0; background: radial-gradient(circle at 50% 50%, rgba(10, 9, 19, 0.5) 1.3px, transparent 1.7px) 0 0 / 6px 6px, linear-gradient(90deg, #6b0d14, #ff3a32 55%, #ff8a2e 82%, #ffe27a); transform: translateX(-100%); }
+      #load .fly { position: absolute; inset: 0; }
+      #load svg { position: absolute; top: 50%; overflow: visible; }
+      #load .fly svg { left: 0; height: calc(var(--h) * 2.5); transform: translate(-82%, -50%); }
+      #load .flame { transform-origin: 40px 20px; animation: flame 0.13s infinite alternate; }
+      #load .aim { right: 0; height: calc(var(--h) * 2); transform: translate(50%, -50%); }
+      #load.full .aim { animation: lock 0.3s ease-out; }
+      @keyframes flame { from { transform: scaleX(0.75); } to { transform: scaleX(1.15); } }
+      @keyframes lock { from { transform: translate(50%, -50%) scale(1.7); } }
+      #cover.ready #load { opacity: 0; }
+      @media (prefers-reduced-motion: reduce) { #load .flame, #load.full .aim { animation: none; } }
+      #cover span { z-index: 2; position: absolute; left: 50%; bottom: 3.5%; transform: translateX(-50%) skewX(-8deg); white-space: nowrap; padding: 0.35em 1em; font: 700 clamp(17px, 2vw, 26px) "Saira Variable", system-ui, sans-serif; color: #0a0913; background: #ffd34f; border: 3px solid #0a0913; box-shadow: 5px 5px 0 #0a0913; visibility: hidden; }
       #cover.ready { cursor: pointer; }
       #cover.ready span { visibility: visible; }
       #cover .by-tap { display: none; }
@@ -71,11 +91,75 @@
   </head>
   <body>
     <!-- Cover art, on screen while the game builds its world. main.tsx and useGame.ts take it from here. -->
-    <picture id="cover">
-      <source media="(orientation: portrait)" srcset="/cover-tall.webp" />
-      <img src="/cover.webp" alt="Swat Jats: three black and red jets with colored missiles and two drones fly out of a golden sunset over the sea, between forested mountains" />
+    <div id="cover">
+      <picture>
+        <source media="(orientation: portrait)" srcset="/cover-tall.webp" />
+        <img src="/cover.webp" alt="Swat Jats: three black and red jets with colored missiles and two drones fly out of a golden sunset over the sea, between forested mountains" />
+      </picture>
+      <div id="load" role="progressbar" aria-label="Loading the game" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <p><em>Calling the tower</em><b>0%</b></p>
+        <div class="lane">
+          <div class="bar"><i></i></div>
+          <svg class="aim" viewBox="0 0 40 40" fill="none" stroke="#0a0913" stroke-width="7" aria-hidden="true"><path id="aim" d="M3 13V3h10M27 3h10v10M37 27v10H27M13 37H3V27" /><use href="#aim" stroke="#ffd34f" stroke-width="3.4" /><circle cx="20" cy="20" r="3" fill="#ff3a32" stroke-width="1.5" /></svg>
+          <div class="fly">
+            <svg viewBox="0 0 120 40" aria-hidden="true" stroke="#0a0913" stroke-width="3" stroke-linejoin="round">
+              <path class="flame" d="M40 13 2 20l38 7z" fill="#ffe27a" stroke="#ff7a2a" />
+              <path d="M36 13 30 1h9l13 12zM36 27 30 39h9l13-12z" fill="#ff3a32" />
+              <path d="M38 12h54l24 8-24 8H38z" fill="#39415a" />
+              <path d="M92 12l24 8-24 8z" fill="#ffd34f" />
+              <path d="M62 12h8v16h-8z" fill="#ff3a32" stroke-width="2" />
+              <path d="M72 14 66 4h7l11 10zM72 26 66 36h7l11-10z" fill="#ff3a32" />
+            </svg>
+          </div>
+        </div>
+      </div>
       <span class="by-key">Press any key or click to start</span><span class="by-tap">Tap to start</span>
-    </picture>
+    </div>
+    <script id="loader">
+      /* The loader works before the game's own code is here: first it counts how much of that code has arrived. Then
+         src/game/loading.ts goes on with it. */
+      (function () {
+        var box = document.getElementById("load"), word = box.querySelector("em"), num = box.querySelector("b");
+        var trail = box.querySelector(".bar i"), fly = box.querySelector(".fly");
+        var calm = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+        var goal = 0, shown = 0, last = 0, busy = false;
+        function put(v) {
+          num.textContent = v + "%";
+          box.setAttribute("aria-valuenow", v);
+        }
+        function count(now) {
+          shown += (goal - shown) * (1 - Math.exp(-Math.min(120, now - last) / 85));
+          last = now;
+          if (goal - shown < 0.004) shown = goal;
+          put(Math.floor(shown * 100 + 0.001));
+          if (shown < goal) requestAnimationFrame(count);
+          else {
+            busy = false;
+            if (goal >= 1) box.classList.add("full");
+          }
+        }
+        window.__load = function (share, say, glide) {
+          if (say && word.textContent !== say) word.textContent = say;
+          if (share <= goal) return;
+          goal = Math.min(1, share);
+          trail.style.transition = fly.style.transition = calm ? "none" : "transform " + (glide || 260) + "ms ease-out";
+          trail.style.transform = "translateX(" + (goal - 1) * 100 + "%)";
+          fly.style.transform = "translateX(" + goal * 100 + "%)";
+          if (busy) return;
+          busy = true;
+          last = performance.now();
+          requestAnimationFrame(count);
+        };
+        var watch = setInterval(function () {
+          var style = document.getElementById("game-style"), code = document.getElementById("game-code");
+          if (style && window.__size && document.readyState === "loading") return window.__load(0.3 * Math.min(1, (style.textContent.length + (code ? code.textContent.length : 0)) / window.__size), "Downloading the mission");
+          if (document.readyState !== "loading") {
+            clearInterval(watch);
+            window.__load(0.3);
+          }
+        }, 90);
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -6,6 +6,7 @@
  */
 import * as THREE from "three";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
+import { made } from "./ahead";
 import { AIR, AIR_FN } from "./atmosphere";
 import { detail } from "./detail";
 import { hash2 } from "./textures";
@@ -13,7 +14,7 @@ import { hash2 } from "./textures";
 const N = 64;
 
 /** R: billowing cloud shape. G: fine curls that fray the edges. Seamless in all directions. */
-function vapour(): THREE.Data3DTexture {
+export function vapour(): THREE.Data3DTexture {
   /** 1 at the points of a jittered grid, falling to 0 between them. */
   const billows = (f: number, seed: number): Float32Array => {
     const p = new Float32Array(f * f * f * 3).map((_, i) => hash2(i, f, seed));
@@ -151,7 +152,7 @@ export class Cloudscape {
   /** Lays the finished clouds into the scene, hidden correctly by hills and jets in front of them. */
   public readonly layer: THREE.Mesh;
   private readonly sheets = [0, 1].map(() => new THREE.WebGLRenderTarget(4, 4, { count: 2, type: THREE.HalfFloatType, depthBuffer: false }));
-  private readonly vol = vapour();
+  private readonly vol = made("clouds");
   private readonly march: THREE.ShaderMaterial;
   private readonly quad: FullScreenQuad;
   private readonly prev = new THREE.Matrix4();

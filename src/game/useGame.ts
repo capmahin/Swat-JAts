@@ -5,8 +5,10 @@ import { INITIAL_HUD, type HudState, type Phase } from "./types";
 import type { EndingId } from "./story";
 import type { MetaState, PlanPerk, UpgradeKey } from "./types";
 import { CRAZY } from "./edition";
+import { loading } from "./loading";
 import { menuMusic } from "./music";
 import { portal, store } from "./portal";
+import { breathe } from "../game3d/ahead";
 import { detail } from "../game3d/detail";
 import { craftKind, SHIP_COLORS, SHIP_JETS } from "./vector";
 
@@ -145,9 +147,7 @@ async function liftCover(): Promise<void> {
   const cover = document.getElementById("cover");
   if (!cover || lifting) return;
   lifting = true;
-  // Nothing behind the cover may react yet.
-  const block = (event: Event): void => event.stopPropagation();
-  window.addEventListener("keydown", block, true);
+  await loading.full();
   if (CRAZY) {
     // Players there want to be flying after one click, so the music waits for that one.
     const wake = (): void => {
@@ -172,7 +172,7 @@ async function liftCover(): Promise<void> {
       window.addEventListener("pointerup", go, true);
     });
   }
-  window.removeEventListener("keydown", block, true);
+  loading.release();
   menuMusic.wake();
   portal.loaded();
   cover.classList.add("gone");
@@ -286,6 +286,8 @@ export interface GameController {
 export function useGame(): GameController {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
+  /** Settles when the engine's shaders are ready and its pictures run. */
+  const openRef = useRef<Promise<void>>(Promise.resolve());
   const [hud, setHud] = useState<HudState>(INITIAL_HUD);
   const [phase, setPhase] = useState<Phase>("menu");
   const [pictures, setPictures] = useState<string[]>([]);
@@ -383,6 +385,7 @@ export function useGame(): GameController {
     game.setMeta(metaRef.current);
     game.setPlan(planRef.current);
     engineRef.current = game;
+    if (game instanceof Flight3D) openRef.current = game.open((k) => loading.to("arm", k, k < 0.6 ? "Arming the missiles" : "Checking the engines")).catch((error) => console.warn("Getting ready took a wrong turn.", error));
     return () => {
       engineRef.current = null;
       game.destroy();
@@ -415,15 +418,29 @@ export function useGame(): GameController {
   // Hangar pictures come from the real 3D models, in the chosen paint.
   useEffect(() => {
     let gone = false;
-    let id = window.setTimeout(() => {
+    const covered = !!document.getElementById("cover");
+    let id = window.setTimeout(async () => {
       const game = engineRef.current;
       if (!(game instanceof Flight3D)) return void liftCover();
+      if (covered) await openRef.current;
+      if (gone) return;
       // The shelf that is open first. The rest follows one by one, between two pictures of the running menu.
       const open = craftKind(shipRef.current.jet);
       const shelf = SHIP_JETS.map((_, i) => i).sort((a, b) => Number(craftKind(b) === open) - Number(craftKind(a) === open));
       // A new pattern needs new shaders: then every picture waits until the driver has built them.
-      const hurry = !!document.getElementById("cover") || !SHIP_COLORS[ship.color].art;
-      const first = shelf.filter((i) => hurry && craftKind(i) === open).map((i) => [i, game.picture(i, ship.color)] as const);
+      const hurry = covered || !SHIP_COLORS[ship.color].art;
+      const first: Array<readonly [number, string]> = [];
+      const wanted = shelf.filter((i) => hurry && craftKind(i) === open);
+      // Their shaders are built side by side first.
+      if (covered && wanted.length > 0) await game.focus(wanted[0], ship.color).catch(() => undefined);
+      if (gone) return;
+      for (const i of wanted) {
+        first.push([i, game.picture(i, ship.color)]);
+        if (!covered) continue;
+        loading.to("hangar", first.length / wanted.length, "Opening the hangar");
+        await breathe();
+        if (gone) return;
+      }
       const keep = (list: ReadonlyArray<readonly [number, string]>): void => setPictures((old) => SHIP_JETS.map((_, i) => list.find(([k]) => k === i)?.[1] ?? old[i] ?? ""));
       keep(first);
       void liftCover();

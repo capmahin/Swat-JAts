@@ -474,6 +474,8 @@ export class Flight3D {
   private camYaw = 0;
   private camY = 0;
   private camTilt = 0;
+  /** Share of its full distance the camera has behind a bike, before a wall. */
+  private camRoom = 1;
   private ashore = false;
   private readonly buoyGeo = new THREE.CylinderGeometry(3, 9, 26, 10).translate(0, 12, 0);
   private readonly buoyMat = new THREE.MeshStandardMaterial({ color: "#7c3a26", roughness: 0.7, metalness: 0.5 });
@@ -4155,7 +4157,10 @@ export class Flight3D {
       const far = back + (rush * 3 + this.burn * 5) * Math.min(1, near);
       this.camPos.set(0, up - Math.sin(tip) * far, far).applyAxisAngle(this.a.set(0, 1, 0), this.camYaw);
       this.camPos.add(this.a.set(thrown?.x ?? b.pos.x, this.camY, thrown?.z ?? b.pos.z));
-      if (riding) this.clearView(thrown ?? this.pos);
+      if (riding) {
+        if (cut) this.camRoom = 1;
+        this.clearView(thrown ?? this.pos, dt);
+      }
       else this.camPos.y = Math.max(this.camPos.y, this.world.seaHeight(this.camPos.x, this.camPos.z, this.time) + this.vessel.low, groundHeight(this.camPos.x, this.camPos.z) + 6);
       cam.fov = fov + rush * 7 + this.burn * 10 + (tall ? 14 : 0);
     }
@@ -4165,9 +4170,34 @@ export class Flight3D {
   }
 
   /** Behind a bike there may be a wall or a slope: the camera comes closer and stays above the ground. */
-  private clearView(at: V3): void {
+  private clearView(at: V3, dt: number): void {
     const { town } = this.world;
-    for (let i = 0; i < 6 && town?.inside(this.camPos); i += 1) this.camPos.lerp(this.a.copy(at).setY(at.y + 0.9), 0.3);
+    const to = this.a.copy(at).setY(at.y + 0.9);
+    const free = (k: number): boolean => {
+      const p = this.b.copy(to).lerp(this.camPos, k);
+      return !town!.on || town!.touch(p.x, p.z, p.y, 0.4) === null;
+    };
+    let room = 1;
+    if (town && !free(1)) {
+      // The wall is found to the centimetre: coarse steps would make the picture jump.
+      let [near, far] = [0.1, 1];
+      for (let k = 0.85; k > 0.1; k -= 0.15) {
+        if (free(k)) {
+          near = k;
+          break;
+        }
+        far = k;
+      }
+      for (let i = 0; i < 7; i += 1) {
+        const k = (near + far) / 2;
+        if (free(k)) near = k;
+        else far = k;
+      }
+      room = near;
+    }
+    // In at once, out again slowly, or it would swing to and fro along a row of houses.
+    this.camRoom = Math.min(room, this.camRoom + dt * 0.9);
+    this.camPos.lerpVectors(to, this.camPos, this.camRoom);
     this.camPos.y = Math.max(this.camPos.y, this.tour!.floor(this.camPos.x, this.camPos.z) + this.vessel.low);
   }
 

@@ -8,6 +8,7 @@ import { DECK, ROAD_Y, roadPlace, roadPoint, roadSlope } from "./roads";
 import { groundHeight, SEG, TILE } from "./terrain";
 
 const CELL = TILE / SEG;
+/** About 120 steps a second. A frame is cut into equal ones, so the bike moves with every picture, whatever the screen's rate. */
 const STEP = 1 / 120;
 const G = 19;
 /** How hard the springs push the wheels after ground that falls away. */
@@ -201,7 +202,11 @@ export class Riding {
   public update(dt: number, r: Reins): void {
     this.rest = Math.min(this.rest + dt, 0.06);
     this.scrape = 0;
-    for (; this.rest >= STEP; this.rest -= STEP) this.step(r);
+    if (this.rest < 0.001) return;
+    const n = Math.max(1, Math.ceil(this.rest / STEP - 0.2));
+    const h = this.rest / n;
+    this.rest = 0;
+    for (let i = 0; i < n; i += 1) this.step(h, r);
   }
 
   /** Steers along the road while the bars are free. */
@@ -231,9 +236,8 @@ export class Riding {
     return clamp((-turn * v) / 13, -1, 1);
   }
 
-  private step(r: Reins): void {
+  private step(dt: number, r: Reins): void {
     const feel = this.feel!;
-    const dt = STEP;
     const steer = this.air > 0 ? r.steer : this.follow(r);
     const flying = this.air > 0;
     let [sy, cy] = [Math.sin(this.yaw), Math.cos(this.yaw)];
@@ -284,7 +288,7 @@ export class Riding {
     // On.
     this.pos.x += this.vel.x * dt;
     this.pos.z += this.vel.z * dt;
-    this.edge();
+    this.edge(dt);
     this.knock();
     const f = this.floor(this.pos.x - sy * BASE, this.pos.z - cy * BASE, FRONT);
     const b = this.floor(this.pos.x + sy * BASE, this.pos.z + cy * BASE, REAR);
@@ -353,7 +357,7 @@ export class Riding {
   }
 
   /** Guard rails hold the bike on bridges. */
-  private edge(): void {
+  private edge(dt: number): void {
     const at = roadPlace(this.pos.x, this.pos.z);
     const off = Math.abs(at.u);
     if (off < DECK - 0.95 || off > DECK + 3 || this.pos.y < ROAD_Y - 2 || this.pos.y > ROAD_Y + 1.2) return;
@@ -369,7 +373,7 @@ export class Riding {
     if (into < 0) {
       this.vel.x -= nx * into * 1.15;
       this.vel.z -= nz * into * 1.15;
-      this.vel.multiplyScalar(0.998);
+      this.vel.multiplyScalar(Math.exp(-0.24 * dt));
       this.scrape = s;
       if (-into > 15) this.strike({ nx, nz, deep: over, kind: "rail", vx: 0, vz: 0 }, -into);
     }

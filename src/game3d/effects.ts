@@ -1,8 +1,12 @@
 /** Instanced effects: stateless GPU particles, tracers and point flashes. */
 import * as THREE from "three";
+import { detail } from "./detail";
 
 const MAX = 7000;
-export const PUFF = { spark: 0, fire: 1, smoke: 2, glow: 3, blaze: 4, spray: 5 } as const;
+/** The last three are the water around a boat: single flying drops, sheets peeling off the hull, and fine mist. */
+export const PUFF = { spark: 0, fire: 1, smoke: 2, glow: 3, blaze: 4, spray: 5, drop: 6, sheet: 7, mist: 8 } as const;
+
+const r2 = (v: number): number => (Math.random() - 0.5) * 2 * v;
 
 /**
  * Each particle is written once at birth. The vertex shader solves its flight
@@ -17,7 +21,7 @@ export class Particles {
   private head = 0;
   private from = -1;
   private wrapped = false;
-  private readonly u = { uTime: { value: 0 }, uFogC: { value: new THREE.Color() }, uFog: { value: 0.0004 }, uNoise: { value: null as THREE.Texture | null }, uLit: { value: new THREE.Vector3(0.5, 0.5, 1) } } as Record<string, THREE.IUniform>;
+  private readonly u = { uTime: { value: 0 }, uFogC: { value: new THREE.Color() }, uFog: { value: 0.0004 }, uNoise: { value: null as THREE.Texture | null }, uLit: { value: new THREE.Vector3(0.5, 0.5, 1) }, uSea: { value: 0 }, uRush: { value: new THREE.Vector3() } } as Record<string, THREE.IUniform>;
   private readonly col = new THREE.Color();
 
   constructor(noise: THREE.Texture) {
@@ -37,28 +41,43 @@ export class Particles {
       new THREE.ShaderMaterial({
         uniforms: this.u, transparent: true, depthWrite: false,
         blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-        vertexShader: `attribute vec4 aPos, aVel, aCol; uniform float uTime; uniform sampler2D uNoise; varying vec2 vP; varying vec4 vC; varying float vK, vKind, vD; varying vec2 vN, vL; varying float vBack; uniform vec3 uLit;
+        vertexShader: `attribute vec4 aPos, aVel, aCol; uniform float uTime; uniform sampler2D uNoise; varying vec2 vP; varying vec4 vC; varying float vK, vKind, vD; varying vec2 vN, vL; varying float vThin, vBack, vLow; uniform vec3 uLit, uRush;
           void main(){
             float t = uTime - aPos.w; float k = 1.0 - t / aVel.w;
             if (k <= 0.0 || t < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
             float kind = floor(aCol.w / 1000.0), size = aCol.w - kind * 1000.0;
-            float drag = kind < 0.5 ? 1.3 : kind > 4.5 ? 0.75 : 2.2;
+            float drag = kind < 0.5 ? 1.3 : kind < 4.5 ? 2.2 : kind < 5.5 ? 0.75 : kind < 6.5 ? 0.3 : kind < 7.5 ? 0.5 : 1.5;
             vec3 p = aPos.xyz + aVel.xyz * (1.0 - exp(-drag * t)) / drag;
             p.y += kind < 0.5 ? -18.0 * t * t : (kind > 1.5 && kind < 2.5 ? 2.0 * t : 0.0);
             if (kind < 0.5) { /* Sparks skip off the water. */ if (p.y < 0.5) p.y = 0.5 + (0.5 - p.y) * 0.22; }
+            else if (kind > 7.5) p.y -= 3.0 * t * t; /* Mist hangs in the air. */
             else if (kind > 4.5) p.y -= 9.5 * t * t; /* Thrown water falls back. */
             else {
               /* Fire and smoke are carried by swirling air, which gets hold of them as they slow down. */
               vec4 w1 = textureLod(uNoise, p.xz / 95.0 + p.y / 140.0, 2.0), w2 = textureLod(uNoise, p.zy / 80.0 + 0.4, 2.0);
               p += (vec3(w1.b, w2.b, w1.a) - 0.5) * vec3(2.0, 1.4, 2.0) * min(t * 9.0, 16.0) * min(size * 0.12, 1.0);
             }
-            vec4 mv = viewMatrix * vec4(p, 1.0);
+            vec4 mv = viewMatrix * vec4(p, 1.0); vThin = 1.0;
             vec2 q = position.xy;
             if (kind < 0.5) {
               /* Streaks stretch along their screen motion. */
               vec3 vel = (viewMatrix * vec4(aVel.xyz * exp(-drag * t), 0.0)).xyz;
               vec2 d = length(vel.xy) > 0.01 ? normalize(vel.xy) : vec2(1.0, 0.0);
               mv.xy += d * q.x * (size + length(vel.xy) * 0.035) + vec2(-d.y, d.x) * q.y * size * 0.4;
+            } else if (kind > 5.5 && kind < 6.5) {
+              /* A drop is drawn as the eye sees it: a short streak along the way it moves past the camera. */
+              vec3 vel = (viewMatrix * vec4(aVel.xyz * exp(-drag * t) - vec3(0.0, 19.0 * t, 0.0) - uRush, 0.0)).xyz; float go = length(vel.xy);
+              vec2 d = go > 0.01 ? vel.xy / go : vec2(1.0, 0.0);
+              /* Never thinner than a pixel or so, or it would flicker; what it gains in width it loses in strength. */
+              /* Nor so big near the eye that it covers the view. */
+              size = min(size, -mv.z * 0.0045);
+              float thin = max(size, -mv.z * 0.0011); vThin = size / thin;
+              mv.xy += d * q.x * (thin + min(go * 0.012, size * 11.0)) + vec2(-d.y, d.x) * q.y * thin;
+            } else if (kind > 6.5 && kind < 7.5) {
+              /* A sheet hangs between the hull, along aCol, and the way the water is thrown. */
+              vec3 along = aCol.xyz, thrown = aVel.xyz - along * dot(aVel.xyz, along) / max(dot(along, along), 0.001); thrown.y -= 11.0 * t;
+              float age = 1.0 - k; p += along * q.x * (1.0 + 0.5 * age) + normalize(thrown + vec3(0.0, 0.001, 0.0)) * q.y * size * (0.3 + 1.5 * sqrt(age));
+              mv = viewMatrix * vec4(p, 1.0);
             } else if (kind > 4.5) mv.xy += q * size * (0.45 + 1.25 * sqrt(1.0 - k));
             else {
               float grow = kind < 1.5 ? 0.5 + (1.0 - k) * 1.1 : kind < 2.5 ? 0.5 + (1.0 - k) * 2.4 : kind < 3.5 ? 1.0 : 0.35 + 0.95 * pow(1.0 - k, 0.35);
@@ -68,14 +87,22 @@ export class Particles {
             float h = fract(aPos.w * 7.31 + aVel.x * 0.173 + aPos.x * 0.0371 + aPos.y * 0.0713), w = h * 6.283 + (1.0 - k) * (h - 0.5) * 1.6;
             vec2 rot = vec2(cos(w), sin(w));
             vN = vec2(q.x * rot.x - q.y * rot.y, q.x * rot.y + q.y * rot.x) * 0.11 + vec2(h * 13.7, h * 5.1) + (1.0 - k) * 0.03;
+            if (kind > 6.5 && kind < 7.5) vN = vec2(q.x * length(aCol.xyz) * 0.16 + h * 13.7, q.y * 0.045 * size - (1.0 - k) * 0.05 + h * 5.1);
+            /* Water thrown up between the eye and the horizon thins out, so it never hides what comes. */
+            vLow = 1.0 - 0.8 * smoothstep(-2.5, 1.5, p.y - cameraPosition.y) * (1.0 - smoothstep(45.0, 110.0, length(mv.xyz)));
             vL = normalize((viewMatrix * vec4(uLit, 0.0)).xy + 0.0001);
             vBack = max(dot(normalize(p - cameraPosition), uLit), 0.0);
             vP = q; vC = vec4(aCol.rgb, 1.0); vK = k; vKind = kind; vD = length(mv.xyz);
             gl_Position = projectionMatrix * mv;
           }`,
-        fragmentShader: `uniform vec3 uFogC, uLight, uShade; varying float vBack; uniform float uFog; uniform sampler2D uNoise; varying vec2 vP, vN, vL; varying vec4 vC; varying float vK, vKind, vD;
+        fragmentShader: `uniform vec3 uFogC, uLight, uShade; varying float vBack, vLow, vThin; uniform float uFog, uSea; uniform sampler2D uNoise; varying vec2 vP, vN, vL; varying vec4 vC; varying float vK, vKind, vD;
+          /* Water in the air: cool light from the sky, warm light of the sun, and a glow when the sun stands behind it. */
+          vec3 wet(float side, float glow){
+            float sl = dot(uLight, vec3(0.3, 0.55, 0.15)), dl = dot(uShade, vec3(0.3, 0.55, 0.15));
+            return mix(uShade, vec3(0.9, 1.0, 1.08) * dl, 0.7) * 1.5 + mix(uLight, vec3(sl), 0.3) * (0.13 + 0.09 * side + (0.2 * pow(vBack, 4.0) + 0.55 * pow(vBack, 30.0)) * glow);
+          }
           void main(){
-            float r = length(vP); if (r > 1.0) discard;
+            float r = length(vP); if (r > 1.0 && (vKind < 6.5 || vKind > 7.5)) discard;
             float f = 1.0 - exp(-(vD * uFog) * (vD * uFog));
             float soft = (1.0 - r) * (1.0 - r * 0.5);
             if (vKind < 0.5) gl_FragColor = vec4(mix(vC.rgb, vec3(1.0), soft * 0.6) * soft * vK * 3.5 * (1.0 - f), 0.0);
@@ -94,6 +121,24 @@ export class Particles {
               float a = smoothstep(0.05, 0.75, soft * 1.35 + (e - 0.55) * 1.3) * vK * 0.62 * smoothstep(6.0, 40.0, vD);
               float lit = 0.62 + 0.5 * dot(vP, vL) + (e - 0.5) * 1.1;
               gl_FragColor = vec4(mix(vC.rgb * clamp(lit, 0.25, 1.5), uFogC, f) * a, a);
+            }
+            else if (vKind > 5.5 && vKind < 6.5) {
+              /* A drop: clear at the rim, with the sun caught in it. */
+              float a = smoothstep(1.0, 0.35, r) * smoothstep(0.0, 0.25, vK) * vThin * smoothstep(3.0, 9.0, vD) * vLow;
+              gl_FragColor = vec4(mix(wet(0.6 + 0.4 * vP.y, 1.6) * 1.25, uFogC, f) * a, a * 0.85);
+            }
+            else if (vKind > 6.5 && vKind < 7.5) {
+              /* A sheet of water: whole at the hull, then torn into strands and holes towards its edge. */
+              float n = texture2D(uNoise, vN).b * 0.6 + texture2D(uNoise, vN * vec2(3.7, 2.1) + 0.3).a * 0.4, age = 1.0 - vK, up = vP.y * 0.5 + 0.5;
+              float hold = n + 0.36 - up * 0.42 - age * 0.62, film = smoothstep(0.24, 0.42, hold), rim = film * (1.0 - smoothstep(0.42, 0.62, hold));
+              float a = (film * 0.4 + rim * 0.5) * (1.0 - vP.x * vP.x) * (1.0 - vP.x * vP.x) * smoothstep(1.0, 0.6, abs(vP.y)) * smoothstep(0.0, 0.2, age * 3.0 + 0.1) * smoothstep(0.0, 0.2, vK) * smoothstep(5.0, 16.0, vD) * vLow;
+              gl_FragColor = vec4(mix(wet(n, 1.3) * (0.75 + 0.6 * rim), uFogC, f) * a, a * 0.9);
+            }
+            else if (vKind > 7.5 || (vKind > 4.5 && uSea > 0.0)) {
+              /* Mist: soft wisps, so thin that the sea shows through. */
+              float n = texture2D(uNoise, vN * 1.3).b * 0.65 + texture2D(uNoise, vN * 3.9 + 0.2).a * 0.35;
+              float a = smoothstep(0.12, 1.0, soft * 1.35 + (n - 0.55) * 1.5) * (vKind > 7.5 ? 0.24 : 0.34) * smoothstep(0.0, 0.6, vK) * smoothstep(4.0, 22.0, vD) * vLow;
+              gl_FragColor = vec4(mix(wet(0.5 + 0.5 * dot(vP, vL), 1.0), uFogC, f) * a, a * 0.9);
             }
             else if (vKind > 4.5) {
               /* Spray: a veil of mist full of single drops. It glows when the sun stands behind it. */
@@ -134,6 +179,8 @@ export class Particles {
   public lightFrom(world: Record<string, THREE.IUniform>): void {
     this.u.uLight = world.uLight;
     this.u.uShade = world.uShade;
+    this.u.uSea = world.uChop;
+    this.u.uRush = world.uRush;
   }
 
   public add(kind: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, color: THREE.ColorRepresentation): void {
@@ -148,6 +195,15 @@ export class Particles {
     this.a.set([x, y, z, this.u.uTime.value], i * 4);
     this.v.set([vx, vy, vz, life], i * 4);
     this.c.set([this.col.r, this.col.g, this.col.b, kind * 1000 + Math.min(999, size)], i * 4);
+    // Seen from a boat, thrown water is mist with real drops flying through it.
+    if (kind === PUFF.spray && this.u.uSea.value > 0) for (let n = detail.phone ? 1 : 3; n > 0; n -= 1) this.add(PUFF.drop, x, y, z, vx + r2(3), vy * (0.8 + Math.random() * 0.6), vz + r2(3), life * 0.9, Math.min(0.42, 0.02 + size * 0.05 * Math.random() ** 3), color);
+  }
+
+  /** A sheet of water. `along` is half its length on the hull; it is thrown the way it flies. */
+  public sheet(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, ax: number, az: number): void {
+    const i = this.head;
+    this.add(PUFF.sheet, x, y, z, vx, vy, vz, life, size, "#ffffff");
+    this.c.set([ax, 0, az], i * 4);
   }
 
   public explode(p: THREE.Vector3, size: number, color: THREE.ColorRepresentation, drift?: THREE.Vector3): void {

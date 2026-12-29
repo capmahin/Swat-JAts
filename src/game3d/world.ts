@@ -77,6 +77,8 @@ export const LOOKS: readonly Look[] = [
   { name: "SNOWFALL", zenith: [0.13, 0.155, 0.2], horizon: [0.27, 0.31, 0.37], glow: [0.36, 0.38, 0.42], sea: [0.008, 0.022, 0.034], light: [0.95, 1.05, 1.25], sun: [0.5, 0.34, -0.8], fog: 0.0005, stars: 0, cloud: [0.42, 0.46, 0.53], cloudShade: [0.12, 0.145, 0.19], ambient: 0.95, rain: 0, snow: 1, flakes: 1, bolts: 0, lamps: 1, cover: 0.94, cloudY: 420, dust: 1.5, murk: 0.95, air: 0.00024, valley: 0.0007, swell: 1.8 },
   { name: "GOLDEN EVENING", zenith: [0.035, 0.11, 0.3], horizon: [0.34, 0.45, 0.6], glow: [1.7, 0.8, 0.32], sea: [0.006, 0.036, 0.062], light: [3.1, 2.2, 1.45], sun: [0.52, 0.12, -0.83], fog: 0.0003, stars: 0.4, cloud: [1.3, 0.92, 0.66], cloudShade: [0.17, 0.22, 0.35], ambient: 0.95, rain: 0, snow: 0, flakes: 0, bolts: 0, lamps: 1, cover: 0.62, cloudY: 540, dust: 1.8, murk: 0.1, air: 0.00009, valley: 0.00046, swell: 1.6 },
   { name: "CLEAR SKY", zenith: [0.06, 0.2, 0.58], horizon: [0.48, 0.68, 0.88], glow: [1.6, 1.2, 0.75], sea: [0.006, 0.07, 0.12], light: [4.3, 3.9, 3.3], sun: [0.5, 0.42, -0.7], fog: 0.00022, stars: 0, cloud: [1.5, 1.45, 1.38], cloudShade: [0.42, 0.54, 0.72], ambient: 1.2, rain: 0, snow: 0, flakes: 0, bolts: 0, lamps: 0, cover: 0.55, cloudY: 380, dust: 0.8, murk: 0.05, air: 0.00006, valley: 0.0003, swell: 1.2 },
+  // The sunset of the boats: a low gold sun under a blue sky, and clear dark water.
+  { name: "GOLD SUNSET", zenith: [0.035, 0.075, 0.23], horizon: [0.5, 0.3, 0.26], glow: [3.6, 1.15, 0.26], sea: [0.003, 0.019, 0.034], light: [4.6, 2.3, 0.95], sun: [0.55, 0.075, -0.81], fog: 0.00013, stars: 0.3, cloud: [2.3, 0.95, 0.46], cloudShade: [0.13, 0.11, 0.22], ambient: 0.85, rain: 0, snow: 0, flakes: 0, bolts: 0, lamps: 1, cover: 0.52, cloudY: 520, dust: 2.1, murk: 0.1, air: 0.00003, valley: 0.00012, swell: 2.0 },
 ];
 
 /** The weather each story act opens with, by act number. */
@@ -94,10 +96,18 @@ const roadCrosses = (x: number, size: number): boolean => Math.abs(x + size / 2 
 const SWELL: ReadonlyArray<readonly [number, number, number, number]> = [
   [0.86, 0.51, 190, 0.42], [0.97, -0.24, 117, 0.27], [0.55, 0.84, 71, 0.16], [0.99, 0.12, 43, 0.1], [0.72, -0.69, 27, 0.06],
 ];
-/** One more, short wave that only shows from a boat; from the air it would be wasted. */
-const CHOP: readonly [number, number, number, number] = [0.35, 0.94, 17, 0.034];
+/** Steep waves the wind builds, only under a boat; from the air they would be wasted. Direction, length and height in metres. */
+const WIND: ReadonlyArray<readonly [number, number, number, number]> = [
+  [0.93, 0.37, 61, 0.8], [0.62, 0.78, 38, 0.55], [0.98, -0.2, 24, 0.34], [0.35, 0.94, 15.5, 0.19],
+];
 /** How far water moves sideways as a wave passes, as a share of its height: this sharpens the crests. */
 const STEEP = 0.9;
+/** The same for the waves of the wind: these stand almost at the point of breaking. */
+const SHARP = 1.05;
+/** Last wave in the sum that is long enough to throw a boat: the first one of the wind. */
+const LONG = SWELL.length;
+/** Both sets ready for the sum: direction, wave number, speed, height, sharpness. */
+const SEA = [...SWELL.map(([x, z, l, a]) => [x, z, l, a, STEEP] as const), ...WIND.map(([x, z, l, a]) => [x, z, l, a, SHARP] as const)].map(([x, z, l, a, steep]) => [x, z, (Math.PI * 2) / l, Math.sqrt((9.81 * Math.PI * 2) / l), a, steep] as const);
 
 const SKY = SKY_FN;
 const FOG_FN = `
@@ -562,21 +572,25 @@ export class World {
       seaGeometry(),
       new THREE.ShaderMaterial({
         uniforms: this.u, transparent: true, depthWrite: true,
-        vertexShader: `varying vec3 vW; varying vec2 vS; varying float vCrest; uniform float uTime, uSwell, uChop;
-          void wave(vec2 d, float len, float part, vec2 p, float far, inout vec3 o, inout vec2 s, inout float c){
+        vertexShader: `varying vec3 vW; varying vec2 vS; varying float vCrest, vFold; uniform float uTime, uSwell, uChop;
+          void wave(vec2 d, float len, float high, float steep, vec2 p, float far, inout vec3 o, inout vec2 s, inout float c, inout float f){
             /* Waves too short for the mesh out there are left to the normal maps. */
-            float a = uSwell * part * (1.0 - smoothstep(len * ${(3.5 * detail.seaReach).toFixed(2)}, len * ${(9 * detail.seaReach).toFixed(2)}, far)); if (a <= 0.0) return;
+            float a = high * (1.0 - smoothstep(len * ${(3.5 * detail.seaReach).toFixed(2)}, len * ${(9 * detail.seaReach).toFixed(2)}, far)); if (a <= 0.0) return;
             float k = 6.28318 / len, t = dot(d, p) * k - sqrt(9.81 * k) * uTime, sn = sin(t), cs = cos(t);
             /* Water circles as a wave passes: that piles it into sharp crests and flat troughs. */
-            o += vec3(d.x * cs * a * ${STEEP}, sn * a, d.y * cs * a * ${STEEP}); s += d * cs * a * k; c += sn * a;
+            o += vec3(d.x * cs * a * steep, sn * a, d.y * cs * a * steep); s += d * cs * a * k; c += sn * a;
+            /* How far the surface is pushed together here: where it folds, the wave breaks. */
+            f += sn * a * k * steep;
           }
           void main(){
             vec4 w = modelMatrix * vec4(position, 1.0); float far = length(position.xz);
-            vec3 o = vec3(0.0); vS = vec2(0.0); vCrest = 0.0;
-            ${SWELL.map(([x, z, l, a]) => `wave(vec2(${x.toFixed(3)}, ${z.toFixed(3)}), ${l.toFixed(1)}, ${a.toFixed(3)}, w.xz, far, o, vS, vCrest);`).join("\n            ")}
-            if (uChop > 0.0) wave(vec2(${CHOP[0]}, ${CHOP[1]}), ${CHOP[2].toFixed(1)}, ${CHOP[3]} * uChop, w.xz, far, o, vS, vCrest);
+            vec3 o = vec3(0.0); vS = vec2(0.0); vCrest = 0.0; vFold = 0.0;
+            ${SWELL.map(([x, z, l, a]) => `wave(vec2(${x.toFixed(3)}, ${z.toFixed(3)}), ${l.toFixed(1)}, uSwell * ${a.toFixed(3)}, ${STEEP}, w.xz, far, o, vS, vCrest, vFold);`).join("\n            ")}
+            if (uChop > 0.0) {
+              ${WIND.map(([x, z, l, a]) => `wave(vec2(${x.toFixed(3)}, ${z.toFixed(3)}), ${l.toFixed(1)}, uChop * ${a.toFixed(3)}, ${SHARP}, w.xz, far, o, vS, vCrest, vFold);`).join("\n              ")}
+            }
             w.xyz += o; vCrest /= max(uSwell, 0.1); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-        fragmentShader: `varying vec3 vW; varying vec2 vS; varying float vCrest; uniform sampler2D uNoise, uWaves; uniform float uTime, uFlash, uRain; uniform vec3 uSea, uLight, uHorizon; ${SKY} ${AIR_FN} ${MIRROR_FN} ${SHADE_FN} ${WAKE_FN}
+        fragmentShader: `varying vec3 vW; varying vec2 vS; varying float vCrest, vFold; uniform sampler2D uNoise, uWaves; uniform float uTime, uFlash, uRain, uChop; uniform vec3 uSea, uLight, uHorizon; ${SKY} ${AIR_FN} ${MIRROR_FN} ${SHADE_FN} ${WAKE_FN}
           void main(){
             /* With the camera just above the water, a pixel on the horizon can land infinitely far away. */
             vec3 toEye = clamp(cameraPosition - vW, -3e4, 3e4);
@@ -595,6 +609,9 @@ export class World {
             s2 = vec2(s2.x * 0.8 - s2.y * 0.6, s2.y * 0.8 + s2.x * 0.6); s3 = vec2(s3.x * 0.9 + s3.y * 0.44, s3.y * 0.9 - s3.x * 0.44);
             float near = 1.0 / (1.0 + dist / 420.0);
             vec2 s = (s1 * mix(0.62, 0.34, near) + s2 * 0.8 + s3 * 0.9 * near) * chop + vS * 1.25;
+            /* From a boat the eye is close: fine ripples run over the waves. */
+            float boat = min(uChop, 1.0), close = boat / (1.0 + dist * dist / 5200.0);
+            ${detail.phone ? "" : "if (close > 0.02) s += ((texture2D(uWaves, p / 7.3 + uTime * vec2(0.09, -0.05)).rg - 0.5) * 0.55 + (texture2D(uWaves, vec2(p.y, -p.x) / 2.9 - uTime * vec2(0.13, 0.07)).rg - 0.5) * 0.3) * close;"}
             vec3 trail = wakeAt(p); s += trail.yz;
             vec3 N = normalize(vec3(-s.x, 1.0, -s.y));
             /* Waves too small to see still tilt the surface: far water mirrors higher, darker sky. */
@@ -612,16 +629,35 @@ export class World {
             vec3 c = mix(body, above, f);
             /* Sun glitter: hard sparks close by, one broad path of light far off. */
             c += uLight * (pow(sp, 520.0) * 5.0 * near + pow(sp, mix(70.0, 190.0, near)) * 0.2) * shade * smoothstep(-0.02, 0.05, uSun.y);
+            if (boat > 0.0) {
+              /* The sun lays a wide road of gold on the sea, broken into sparks close by. */
+              c += uLight * boat * shade * smoothstep(-0.02, 0.05, uSun.y) * (pow(sp, 40.0) * 0.05 + pow(sp, 220.0) * 0.5 + pow(sp, 1500.0) * 9.0 * near);
+              /* Against the light a wave top is thin enough to shine through: green glass under gold. */
+              float thru = pow(max(dot(-V, normalize(vec3(uSun.x, 0.06, uSun.z))), 0.0), 3.0) * (1.0 - f) * near;
+              c += (uLight * 0.4 + 0.25) * vec3(0.03, 0.2, 0.17) * smoothstep(0.0, 0.55, vFold) * (0.12 + 0.88 * thru) * boat * shade;
+            }
             /* White caps break on the highest crests, mostly where it blows. */
             float cap = smoothstep(0.6, 0.78, w1.b * 0.3 + w2.b * 0.5 + 0.1 + vCrest * 0.2 + (w3.a - 0.5) * 0.16) * smoothstep(0.3, 0.75, w3.a * 0.6 + w3.b * 0.4) * (gust * 0.32 + uRain * 0.38);
             c = mix(c, uHorizon * 0.8 + uLight * 0.16 * shade, clamp(cap, 0.0, 0.85) * (0.35 + 0.65 * near));
             /* Churned water: thick white where it is fresh, then lace, then nothing. */
             float froth = 0.0;
+            if (boat > 0.0) {
+              /* Breaking crests: solid white on the edge, torn into lace and streaks down the back of the wave. */
+              float brk = smoothstep(0.2, 0.52, vFold + (w2.b - 0.45) * 0.34) * boat, old = smoothstep(-0.05, 0.3, vFold + (gust - 0.6) * 0.25) * 0.3 * boat * gust;
+              if (max(brk, old) > 0.01) {
+                float net = texture2D(uWaves, p / 9.0 + uTime * 0.013).b * 0.5 + texture2D(uWaves, vec2(-p.y, p.x) / 3.7 - uTime * 0.019).b * 0.3 + texture2D(uWaves, vec2(p.x * 0.93 + p.y * 0.37, (p.y * 0.93 - p.x * 0.37) * 3.2) / 60.0).b * 0.32;
+                float much = max(brk * 0.9, old);
+                froth = smoothstep(1.02 - much, 1.12 - much * 0.55, net + 0.06) * (0.3 + 0.7 * near);
+                vec3 foam = mix(uHorizon, vec3(dot(uHorizon, vec3(0.3, 0.55, 0.15))), 0.4) * 0.85 + mix(uLight, vec3(dot(uLight, vec3(0.3, 0.55, 0.15))), 0.3) * (0.05 + 0.2 * max(dot(N, uSun), 0.0) + 0.07 * pow(max(dot(-V, uSun), 0.0), 4.0)) * shade;
+                c = mix(c, foam, froth * 0.92);
+              }
+            }
             if (trail.x > 0.004) {
               float lace = texture2D(uWaves, p / 13.0 + uTime * 0.011).b * 0.42 + texture2D(uWaves, vec2(-p.y, p.x) / 5.3 - uTime * 0.017).b * 0.38 + (texture2D(uWaves, vec2(p.x * 0.7 - p.y * 0.7, p.x * 0.7 + p.y * 0.7) / 47.0 + uTime * 0.006).b - 0.2) * 0.34;
+              if (boat > 0.0) lace += ((texture2D(uWaves, p / 4.1 + uTime * 0.02).b - 0.5) * 0.5 + (texture2D(uWaves, vec2(p.y, -p.x) / 1.7 - uTime * 0.03).b - 0.5) * 0.35 * near) * boat;
               /* Even the wildest water keeps dark holes and streaks between the foam. */
               float churn = min(trail.x, 0.8);
-              froth = smoothstep(1.0 - churn, 1.14 - churn * 0.6, lace + 0.12);
+              froth = max(froth, smoothstep(1.0 - churn, 1.14 - churn * 0.6, lace + 0.12));
               c = mix(c, body * 2.2 + uHorizon * 0.1, clamp(trail.x * 1.4, 0.0, 0.7) * (1.0 - f));
               c = mix(c, uHorizon * 0.75 + uLight * (0.1 + 0.16 * max(dot(N, uSun), 0.0) + 0.05 * pow(max(dot(-V, uSun), 0.0), 4.0)) * shade, froth * 0.9);
             }
@@ -1270,26 +1306,34 @@ export class World {
 
   private get swell(): number {
     const calm = this.now.swell;
-    return calm + (Math.max(2.4, Math.min(3.4, calm * 1.4)) - calm) * this.rough;
+    return calm + (Math.max(2.8, Math.min(3.9, calm * 1.5)) - calm) * this.rough;
+  }
+
+  /** Height of the wind's own waves: more of it in a storm. */
+  private get wind(): number {
+    return this.rough * (0.78 + 0.14 * this.now.swell);
   }
 
   /**
    * Height of the water at a point, for things that float on it. The waves also carry water
    * sideways, so this first finds the bit of sea that has been pushed to this very place.
+   * No hull can follow short waves at full speed: with `skim` it feels only a little of them and
+   * rides near their tops, while the long ones still throw it into the air.
    */
-  public seaHeight(x: number, z: number, time: number): number {
+  public seaHeight(x: number, z: number, time: number, skim = 0): number {
     const a = this.swell;
+    const w = this.wind;
+    const n = w > 0 ? SEA.length : SWELL.length;
     let [px, pz, y] = [x, z, 0];
     for (let turn = 0; turn < 3; turn += 1) {
       let [ox, oz] = [0, 0];
       y = 0;
-      for (let i = 0; i <= SWELL.length; i += 1) {
-        const [dx, dz, len, part] = SWELL[i] ?? CHOP;
-        const h = i < SWELL.length ? part * a : part * a * this.rough;
-        const k = (Math.PI * 2) / len;
-        const t = (dx * px + dz * pz) * k - Math.sqrt(9.81 * k) * time;
-        const c = Math.cos(t) * h * STEEP;
-        y += Math.sin(t) * h;
+      for (let i = 0; i < n; i += 1) {
+        const [dx, dz, k, speed, part, steep] = SEA[i];
+        const h = part * (i < SWELL.length ? a : w);
+        const t = (dx * px + dz * pz) * k - speed * time;
+        const c = Math.cos(t) * h * steep;
+        y += i > LONG && skim > 0 ? h * (Math.sin(t) * (1 - 0.85 * skim) + 0.5 * skim) : Math.sin(t) * h;
         ox += dx * c;
         oz += dz * c;
       }
@@ -1369,7 +1413,7 @@ export class World {
     this.flash = Math.max(0, this.flash - dt * 3.4);
     this.u.uTime.value = time;
     this.u.uSwell.value = this.swell;
-    this.u.uChop.value = this.rough;
+    this.u.uChop.value = this.wind;
     // How fast the camera itself moves decides how the rain streaks.
     if (dt > 0) {
       const rush = this.u.uRush.value as THREE.Vector3;

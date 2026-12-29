@@ -244,7 +244,7 @@ export interface GameActions {
   /** Touch controls: whether they are on screen, and the thumb stick, -1 to 1 each way or null when let go. */
   pad: (on: boolean) => void;
   steer: (x: number | null, y?: number) => void;
-  /** Jet skis jump. */
+  /** Boats and jet skis jump. */
   jump: () => void;
 }
 
@@ -421,7 +421,9 @@ export function useGame(): GameController {
       // The shelf that is open first. The rest follows one by one, between two pictures of the running menu.
       const open = craftKind(shipRef.current.jet);
       const shelf = SHIP_JETS.map((_, i) => i).sort((a, b) => Number(craftKind(b) === open) - Number(craftKind(a) === open));
-      const first = shelf.filter((i) => craftKind(i) === open).map((i) => [i, game.picture(i, ship.color)] as const);
+      // A new pattern needs new shaders: then every picture waits until the driver has built them.
+      const hurry = !!document.getElementById("cover") || !SHIP_COLORS[ship.color].art;
+      const first = shelf.filter((i) => hurry && craftKind(i) === open).map((i) => [i, game.picture(i, ship.color)] as const);
       const keep = (list: ReadonlyArray<readonly [number, string]>): void => setPictures((old) => SHIP_JETS.map((_, i) => list.find(([k]) => k === i)?.[1] ?? old[i] ?? ""));
       keep(first);
       void liftCover();
@@ -447,7 +449,7 @@ export function useGame(): GameController {
         }
         id = window.setTimeout(next, 160);
       };
-      id = window.setTimeout(next, 900);
+      id = window.setTimeout(next, hurry ? 900 : 30);
     }, 60);
     return () => {
       gone = true;

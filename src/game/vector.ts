@@ -859,6 +859,8 @@ export interface ShipColorway {
   pal: Pal;
   /** 3D paint: hull, claw marks, edge panels, intake lips. */
   trim: readonly [string, string, string, string];
+  /** Artwork of boats and jet skis, by its number in skins.ts. Jets have none. */
+  art?: number;
 }
 
 /** What a craft is: it decides how it is steered, seen and talked about. */
@@ -998,7 +1000,22 @@ export const SHIP_COLORS: readonly ShipColorway[] = [
       glassBot: "#5a2a10",
     },
   },
+  // From here on: boats and jet skis only.
+  { id: "inferno", name: "Inferno", trim: ["#120d0d", "#e02a0c", "#ff8a12", "#ffd23c"], glow: "#ffb04a", art: 1, pal: ALLY },
+  { id: "tiger", name: "Tiger", trim: ["#14100d", "#ff8218", "#d9480c", "#fff0d8"], glow: "#ffc06a", art: 2, pal: ALLY },
+  { id: "koi", name: "Koi", trim: ["#f3efe6", "#e8390f", "#ff7a1a", "#16171b"], glow: "#ffd9c0", art: 3, pal: ALLY },
+  { id: "tidal", name: "Tidal", trim: ["#0b2a4a", "#0f5f9c", "#17a3b8", "#eef6f4"], glow: "#7fe6ff", art: 4, pal: ALLY },
+  { id: "neon", name: "Neon", trim: ["#0c0b18", "#19e6ff", "#ff2bb0", "#b6ff3a"], glow: "#5af0ff", art: 5, pal: ALLY },
+  { id: "rally", name: "Rally", trim: ["#f2f3f1", "#d31424", "#1a49c9", "#15171c"], glow: "#ffffff", art: 6, pal: ALLY },
+  { id: "dazzle", name: "Dazzle", trim: ["#eceee9", "#2b7fc4", "#f2b41c", "#14171c"], glow: "#a8dcff", art: 7, pal: ALLY },
+  { id: "gold", name: "Liquid Gold", trim: ["#121110", "#f0a81c", "#ffd766", "#fff2c0"], glow: "#ffdf8a", art: 8, pal: ALLY },
 ];
+
+/** Paint a craft may wear. The artwork of the water fleet does not fit a jet, which then flies in its first one. */
+export const skinFor = (jet: number, color: number): number => {
+  const i = clampIndex(color, SHIP_COLORS.length);
+  return craftKind(jet) === "jet" && SHIP_COLORS[i].art ? 0 : i;
+};
 
 function colorwayFor(color: number): ShipColorway {
   return SHIP_COLORS[clampIndex(color, SHIP_COLORS.length)];

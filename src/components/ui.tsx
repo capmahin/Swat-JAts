@@ -5,7 +5,7 @@ import { RACK, type RackState } from "../game/rack";
 import { UPGRADE_DEFS } from "../game/useGame";
 import { ENDINGS, SCRIPTED_BEATS, STORY_PROLOGUE, STORY_TITLE, beatForSector, type EndingId } from "../game/story";
 import { GUIDE, GuideIcon, SPECIALS } from "./dossier";
-import { craftKind, JET_STYLES, SHIP_COLORS, SHIP_JETS, type CraftKind } from "../game/vector";
+import { craftKind, JET_STYLES, SHIP_COLORS, SHIP_JETS, skinFor, type CraftKind } from "../game/vector";
 
 /* -------------------------------------------------------------------------- */
 /*                                  Helpers                                   */
@@ -337,8 +337,8 @@ export function InputHint({ pad = false, kind = "jet" }: { pad?: boolean; kind?:
   if (pad) {
     return (
       <p className="pad-hint" role="status">
-        <span>{kind === "boat" ? "Left thumb steers, the turret aims itself" : "Left thumb steers"}</span>
-        <span>{kind === "ski" ? "Tap Jump to leap" : "Hold Fire, let go when full"}</span>
+        <span>Left thumb steers</span>
+        <span>{boat ? "Tap Jump to leap" : "Hold Fire, let go when full"}</span>
       </p>
     );
   }
@@ -355,9 +355,9 @@ export function InputHint({ pad = false, kind = "jet" }: { pad?: boolean; kind?:
         <span>Nitro</span>
         <Keycap>F</Keycap>
         <span>Missile</span>
-        {kind === "ski" ? (
+        {boat ? (
           <>
-            <Keycap>E</Keycap>
+            <Keycap>Z</Keycap>
             <span>Jump</span>
           </>
         ) : null}
@@ -488,6 +488,8 @@ export function StartOverlay({
   const style = JET_STYLES[jet] ?? JET_STYLES[0];
   const kind = craftKind(jet);
   const word = { jet: "jet", boat: "boat", ski: "jet ski" }[kind];
+  // The chosen paint is remembered for the water while a jet wears its own.
+  const skin = skinFor(jet, color);
   const shelf = SHELVES.find((s) => s.kind === kind) ?? SHELVES[0];
   // Coming back to a shelf finds the craft that was picked there last.
   const picked = useRef<Partial<Record<CraftKind, number>>>({});
@@ -583,18 +585,18 @@ export function StartOverlay({
           ))}
         </dl>
         <div className="mn-paint" role="group" aria-label="Paint">
-          {SHIP_COLORS.map((item, index) => (
+          {SHIP_COLORS.map((item, index) => (kind === "jet" && item.art ? null : (
             <button
               key={item.id}
               type="button"
-              aria-pressed={index === color}
+              aria-pressed={index === skin}
               aria-label={`${item.name} paint`}
               title={item.name}
-              style={{ background: `linear-gradient(135deg, ${item.trim[0]} 38%, ${item.trim[1]} 39% 68%, ${item.trim[2]} 69%)` }}
+              style={{ background: item.art ? `conic-gradient(from 210deg, ${item.trim[1]} 34%, ${item.trim[2]} 34% 60%, ${item.trim[0]} 60% 82%, ${item.trim[3]} 82%)` : `linear-gradient(135deg, ${item.trim[0]} 38%, ${item.trim[1]} 39% 68%, ${item.trim[2]} 69%)` }}
               onClick={press(() => onColor(index))}
             />
-          ))}
-          <span>{SHIP_COLORS[color]?.name}</span>
+          )))}
+          <span>{SHIP_COLORS[skin]?.name}</span>
         </div>
       </section>
 
@@ -941,7 +943,7 @@ export function StoryLog({
     ["Mouse", "Move it to fly: the jet turns toward the cursor and the guns aim there"],
     ["Keyboard", "WASD / arrow keys. W climbs, S dives. Move the mouse to take over again"],
     ["Boats and jet skis", "Pick one in the hangar. A and D steer, W is full throttle, S slows down. The turret follows the mouse, or finds its own target. Big leaps off the waves give points"],
-    ["Jump", "E on a jet ski. A jump off a wave or with nitro goes higher and gives points"],
+    ["Jump", "Z on a boat or a jet ski (E works too). A jump off a wave or with nitro goes higher and gives points"],
     ["Nitro", "Hold Shift, or push the mouse wheel up. The tank lasts about 4 seconds and refills by itself. X brakes"],
     ["Cockpit", "C sits you in the pilot's seat, C again goes back outside. All buttons on the side panels work"],
     ["Cockpit systems", "T auto pilot · Y auto shot · H night vision. Steering yourself takes over from the auto pilot"],

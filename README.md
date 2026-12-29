@@ -61,8 +61,9 @@ The start screen has three shelves next to the hangar strip: **Jets**, **Speedbo
 
 - **A / D** steer, or the mouse: the craft turns toward the cursor. **W** is full throttle, **S** or **X** slows down, **Shift** is nitro.
 - The gun turret follows the mouse. Without a mouse it finds its own target.
-- **E** jumps with a jet ski, on a phone the **Jump** button. The Hopper jumps highest. Off a wave or with nitro it goes higher, and gives points.
-- They really leap off the waves. A leap of more than 4.6 meters gives points, on a jet ski 3.4 meters are enough.
+- **Z** jumps with a boat or a jet ski (**E** works too), on a phone the **Jump** button. The Hopper jumps highest. Off a wave or with nitro it goes higher, and gives points.
+- They really leap off the waves. A leap of more than 6 meters gives points, on a jet ski 4.6 meters are enough.
+- Boats and jet skis have 14 skins: the six paints of the jets and eight drawn ones (Inferno, Tiger, Koi, Tidal, Neon, Rally, Dazzle, Liquid Gold).
 - **C** goes to the helm or the handlebar, with four working gauges.
 - Out here you meet the **Razorfin**, a reef hunter that jumps over the boat, and most of the bosses are sea monsters.
 
@@ -107,7 +108,7 @@ Everything is generated in code when the game starts; no image or model files ar
 - **Volumetric light**: lighthouse beams and sun shafts are marched through mist against the scene depth (`volumetric.ts`).
 - **Menu, cover and icon**: the start screen is a flight through the game's own world, with another weather each time round, and with its fractal mountains, trees, sea, volumetric clouds, god rays, smoke particles and wingtip vortices. `poster.ts` places the title, the five missiles and two drones around the chosen jet and takes a picture of the same world as wallpaper for the other menus. The lettering is drawn from code (`logo.ts`). `tools/cover-art.ts` photographs `cover.webp` and `cover-tall.webp` in the game itself, and `tools/cover.ts` draws the icon.
 - **Terrain**: ridged fractal mountains, worn by a simulated erosion pass, with bare rock on the cliffs (`terrain.ts`).
-- **Speedboats and jet skis**: a stack of boxes rounded by Catmull-Clark subdivision (`subdivide.ts`; the start screen shows it happen). Every pixel of the varnish sends out a ray that finds sky, clouds, sun, coast, waves or the craft itself (`varnish.ts`). `shipyard.ts` holds the tools, `riptide.ts`, `speedboats.ts` and `jetskis.ts` the shapes, `boat.ts` the paint, and `fleet.ts` the numbers for speed, floating, spray and cameras. A new craft needs a shape, a paint and a row of numbers.
+- **Speedboats and jet skis**: a stack of boxes rounded by Catmull-Clark subdivision (`subdivide.ts`; the start screen shows it happen). Every pixel of the varnish sends out a ray that finds sky, clouds, sun, coast, waves or the craft itself (`varnish.ts`). `shipyard.ts` holds the tools, `riptide.ts`, `speedboats.ts` and `jetskis.ts` the shapes, `fittings.ts` the small parts, `rider.ts` the people on board, `skins.ts` the eight drawn skins, `boat.ts` the paint, and `fleet.ts` the numbers for speed, floating, spray and cameras. A new craft needs a shape, a paint and a row of numbers.
 - **Open sea**: Gerstner waves, and a map of foam and ridges that hulls and monsters leave behind (`world.ts`, `wake.ts`). Buoyancy pushes on many points of the hull, so it climbs, leaps and lands (`buoyancy.ts`). Spray is made of particles lit by the sunset (`surf.ts`, `effects.ts`).
 - **Sea monsters** use the same things: ray traced wet skin, spray, foam, and they rock in the waves. `monsters.ts`, `razorfin.ts`
 - **Sea, air and clouds**: a wave shader, light scattering with haze in the valleys (`atmosphere.ts`), and clouds you can fly through (`cloudscape.ts`).

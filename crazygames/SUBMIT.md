@@ -31,7 +31,7 @@ Page to submit: https://developer.crazygames.com/
 
 **Controls**
 
-> Mouse: fly and aim. Left button or Space: hold to fire, release a full ring for a power missile. Right button: lock a target. Wheel, Shift and X: speed. WASD or arrow keys also fly the jet. On a speedboat or jet ski, A and D steer, W is full throttle, S slows down and the turret aims with the mouse. E: jump with a jet ski. 1 to 5: choose a missile, F: fire it. M, N, B, V: special weapons. C: cockpit. J: weather. P: pause. Touch: left thumb steers, hold Fire and let go when it is full, tap Missile, Nitro and the special weapons.
+> Mouse: fly and aim. Left button or Space: hold to fire, release a full ring for a power missile. Right button: lock a target. Wheel, Shift and X: speed. WASD or arrow keys also fly the jet. On a speedboat or jet ski, A and D steer, W is full throttle, S slows down and the turret aims with the mouse. Z: jump with a boat or a jet ski. 1 to 5: choose a missile, F: fire it. M, N, B, V: special weapons. C: cockpit. J: weather. P: pause. Touch: left thumb steers, hold Fire and let go when it is full, tap Missile, Nitro and the special weapons.
 
 ## How this edition differs from Swat Jats
 

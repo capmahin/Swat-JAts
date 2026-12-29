@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { detail } from "./detail";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { craftKind, SHIP_COLORS, SHIP_JETS } from "../game/vector";
+import { craftKind, SHIP_COLORS, SHIP_JETS, skinFor } from "../game/vector";
 import { buildJet, type JetParts } from "./airframes";
 import { buildVessel, disposeBoats, type BoatRig } from "./boat";
 import { numberTexture, type Surface } from "./textures";
@@ -372,9 +372,10 @@ export class Hangar {
   }
 
   public player(jet: number, color: number): Craft {
-    const way = SHIP_COLORS[Math.max(0, Math.min(SHIP_COLORS.length - 1, color))];
+    color = skinFor(jet, color);
+    const way = SHIP_COLORS[color];
     if (craftKind(jet) !== "jet") {
-      const b = buildVessel(SHIP_JETS[jet].id, way.trim, color, this.world, (key, make) => this.mat(key, make));
+      const b = buildVessel(SHIP_JETS[jet].id, way, color, this.world, (key, make) => this.mat(key, make));
       return { root: b.root, flames: b.pipes.map((at) => this.flame(b.root, new THREE.Vector3(...at), b.pipe, b.pipe, "#5aa8ff")), tips: b.tips, length: b.length, boat: b.rig };
     }
     let p = this.jets.get(jet);

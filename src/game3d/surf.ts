@@ -9,6 +9,10 @@ import type { Wake } from "./wake";
 const rand = (a: number, b: number): number => a + Math.random() * (b - a);
 const MORE = detail.phone ? 0.5 : 1;
 const WHITE = "#ffffff";
+/** Flying drops for every bit of water that comes off. */
+const DROPS = detail.phone ? 2 : 6;
+/** Half the width of a drop in metres: most are tiny, a few are fat. */
+const bead = (): number => 0.011 + 0.05 * Math.random() ** 3;
 
 export class Surf {
   private due = 0;
@@ -31,35 +35,52 @@ export class Surf {
     const { cut, tail, size, much } = this.spray;
     const [from, to, bow, beam] = cut;
     const split = from + 3.5 * (beam / 2.4);
+    const hard = Math.min(1, Math.max(0, -b.vel.y) / 9);
     if (b.wet > 0 && speed > 5) {
-      this.due += dt * (60 + 260 * k) * k * MORE * much;
+      // Where a chine cuts the surface the water peels off in a sheet, which tears into drops and mist.
+      this.due += dt * (70 + 210 * k) * Math.min(1, k * 1.4) * MORE * much;
       for (; this.due >= 1; this.due -= 1) {
-        // The bow cuts the water where the chine meets the surface, further aft the higher it rides.
         const s = Math.random() < 0.5 ? -1 : 1;
         const z = rand(from, to) + b.pitch * -from * 1.867;
         const wide = z < split ? bow : beam;
         this.p.set(s * wide, -0.4 * Math.min(1, beam / 2.4), z).applyQuaternion(q).add(b.pos);
         const top = this.sea(this.p.x, this.p.z);
-        if (this.p.y > top + 0.9) continue;
-        const out = s * rand(7, 17) * k * (0.35 + 0.65 * size);
-        const up = rand(3.5, 9.5) * k * (0.35 + 0.65 * size) * (Math.random() < 0.18 ? 1.6 : 1);
-        const keep = rand(0.55, 0.85);
-        this.fx.add(PUFF.spray, this.p.x, top + 0.15, this.p.z, b.vel.x * keep - fz * out, up, b.vel.z * keep + fx * out, rand(0.6, 1.2), rand(0.6, 1.7) * (0.7 + 0.5 * k) * size, WHITE);
+        const dig = top - this.p.y;
+        if (dig < -0.35) continue;
+        // Spread over the way since the last frame, so that the water comes off in one piece.
+        const late = Math.random() * dt;
+        const [x, zz] = [this.p.x - b.vel.x * late, this.p.z - b.vel.z * late];
+        const force = Math.min(1.5, 0.55 + 0.4 * Math.max(0, dig) + 0.7 * hard) * k * (0.45 + 0.55 * size);
+        const out = s * rand(5, 12) * force;
+        const up = rand(3.5, 8.5) * force;
+        const keep = rand(0.72, 0.9);
+        const [vx, vz] = [b.vel.x * keep - fz * out, b.vel.z * keep + fx * out];
+        if (Math.random() < 0.42) this.fx.sheet(x, top - 0.1, zz, vx, up * 0.9, vz, rand(0.4, 0.75), rand(1.3, 2.2) * (0.35 + 0.65 * size) * Math.min(1.2, 0.5 + force * 0.5), fx * rand(1.4, 2.6) * size, fz * rand(1.4, 2.6) * size);
+        for (let n = DROPS; n > 0; n -= 1) this.fx.add(PUFF.drop, x + rand(-0.5, 0.5), top + 0.1, zz + rand(-0.5, 0.5), vx * rand(0.86, 1.04) - fz * s * rand(0, 3) * k, up * rand(0.7, 1.55), vz * rand(0.86, 1.04) + fx * s * rand(0, 3) * k, rand(0.5, 1.15), bead() * (0.55 + 0.45 * size), WHITE);
+        if (Math.random() < 0.34) this.fx.add(PUFF.mist, x, top + 0.3, zz, vx * 0.8, up * 0.55, vz * 0.8, rand(0.6, 1.1), rand(0.9, 1.9) * size, WHITE);
       }
-      // The water jets throw a rooster tail.
-      const n = dt * (30 + 90 * k + burn * 150) * k * MORE * much;
+      // The water jets throw a rooster tail: a tall solid core with a veil around it.
+      const n = dt * (50 + 150 * k + burn * 240) * k * MORE * much;
       for (let i = Math.floor(n + Math.random()); i > 0; i -= 1) {
-        this.p.set(rand(-tail[1], tail[1]), 0, tail[0]).applyQuaternion(q).add(b.pos);
+        const side = rand(-1, 1);
+        this.p.set(side * tail[1], 0, tail[0]).applyQuaternion(q).add(b.pos);
         const top = this.sea(this.p.x, this.p.z);
         if (this.p.y > top + 1.6) continue;
-        const keep = rand(0.35, 0.62) - burn * 0.12;
-        this.fx.add(PUFF.spray, this.p.x, top, this.p.z, b.vel.x * keep + rand(-3, 3), (rand(6, 13) * (0.55 + 0.5 * k) + burn * 5) * tail[2], b.vel.z * keep + rand(-3, 3), rand(0.8, 1.5), (rand(0.8, 2) + burn) * size, WHITE);
+        const late = Math.random() * dt;
+        const [x, z] = [this.p.x - b.vel.x * late, this.p.z - b.vel.z * late];
+        const keep = rand(0.42, 0.66) - burn * 0.14;
+        const up = (rand(7, 13) * (0.5 + 0.45 * k) + burn * 5) * tail[2];
+        const out = side * rand(0.5, 3.5);
+        for (let m = DROPS; m > 0; m -= 1) this.fx.add(PUFF.drop, x, top, z, b.vel.x * keep - fz * out + rand(-1, 1), up * rand(0.75, 1.12), b.vel.z * keep + fx * out + rand(-1, 1), rand(0.7, 1.35), bead() * (0.6 + 0.6 * size), WHITE);
+        if (Math.random() < 0.34) this.fx.add(PUFF.mist, x, top + 0.2, z, b.vel.x * keep, up * 0.62, b.vel.z * keep, rand(0.7, 1.25), (rand(0.8, 1.7) + burn * 0.7) * size, WHITE);
       }
     }
     // Drops stream off the hull while it flies.
-    if (b.air > 0.05 && b.air < 1.1 && Math.random() < dt * 70 * MORE) {
-      this.p.set(rand(-beam, beam) * 0.92, -0.7 * Math.min(1, beam / 2.4), rand(from * 0.67, tail[0] * 0.88)).applyQuaternion(q).add(b.pos);
-      this.fx.add(PUFF.spray, this.p.x, this.p.y, this.p.z, b.vel.x * 0.8 + rand(-1, 1), b.vel.y * 0.5 - 1, b.vel.z * 0.8 + rand(-1, 1), rand(0.5, 0.9), rand(0.5, 1.2) * size, WHITE);
+    if (b.air > 0.05 && b.air < 1.3) {
+      for (let n = Math.floor(dt * 260 * MORE + Math.random()); n > 0; n -= 1) {
+        this.p.set(rand(-beam, beam) * 0.92, -0.7 * Math.min(1, beam / 2.4), rand(from * 0.67, tail[0] * 0.88)).applyQuaternion(q).add(b.pos);
+        this.fx.add(PUFF.drop, this.p.x, this.p.y, this.p.z, b.vel.x * 0.9 + rand(-1, 1), b.vel.y * 0.5 - 1, b.vel.z * 0.9 + rand(-1, 1), rand(0.5, 0.9), bead() * (0.5 + 0.5 * size), WHITE);
+      }
     }
     if (b.slam > 3) this.land(b, time, q);
     this.trail(time, b, speed, fx, fz, k);
@@ -85,15 +106,16 @@ export class Surf {
     }
   }
 
-  /** The water a jet ski leaves behind when it jumps: a ring of foam and a short column under the stern. */
+  /** The water a craft leaves behind when it jumps: a ring of foam and a short column under the stern. */
   public kick(b: Buoyancy, time: number): void {
     const { tail, size } = this.spray;
-    const n = Math.round(34 * MORE);
+    const n = Math.round(170 * MORE);
     for (let i = 0; i < n; i += 1) {
       const w = Math.random() * 6.283;
       const out = rand(2, 9);
       const [x, z] = [b.pos.x + Math.sin(b.yaw) * tail[0] * 0.5, b.pos.z + Math.cos(b.yaw) * tail[0] * 0.5];
-      this.fx.add(PUFF.spray, x, this.sea(x, z), z, b.vel.x * rand(0.3, 0.6) + Math.cos(w) * out, rand(3, 9), b.vel.z * rand(0.3, 0.6) + Math.sin(w) * out, rand(0.6, 1.2), rand(0.7, 1.6) * size, WHITE);
+      this.fx.add(PUFF.drop, x, this.sea(x, z), z, b.vel.x * rand(0.3, 0.6) + Math.cos(w) * out, rand(3, 9), b.vel.z * rand(0.3, 0.6) + Math.sin(w) * out, rand(0.6, 1.2), bead() * (0.5 + 0.5 * size), WHITE);
+      if (i % 12 === 0) this.fx.add(PUFF.mist, x, this.sea(x, z), z, b.vel.x * 0.5 + Math.cos(w) * out * 0.6, rand(2, 5), b.vel.z * 0.5 + Math.sin(w) * out * 0.6, rand(0.7, 1.2), rand(0.8, 1.6) * size, WHITE);
     }
     this.wake.ring(b.pos.x, b.pos.z, time, tail[0] * 1.4);
   }
@@ -101,14 +123,24 @@ export class Surf {
   private land(b: Buoyancy, time: number, q: THREE.Quaternion): void {
     const hard = Math.min(1, b.slam / 14);
     const { cut, tail, size, much, foam } = this.spray;
-    const n = Math.round((24 + 90 * hard) * MORE * much);
-    // Behind a small craft the camera is close: finer drops that stay lower.
-    const fine = 0.35 + 0.65 * size;
+    // The hull pushes the sea aside: a wall of water leaves both sides at once, low and wide, and breaks into drops.
+    const [fx, fz] = [-Math.sin(b.yaw), -Math.cos(b.yaw)];
+    const small = 0.4 + 0.6 * size;
+    const walls = Math.round((10 + 16 * hard) * (0.4 + 0.6 * MORE));
+    for (let i = 0; i < walls; i += 1) {
+      const s = i % 2 ? 1 : -1;
+      this.p.set(s * cut[3] * 0.96, 0, rand(cut[0] * 1.05, tail[0] * 0.9)).applyQuaternion(q).add(b.pos);
+      const out = s * rand(7, 11 + 9 * hard) * small;
+      this.fx.sheet(this.p.x, this.sea(this.p.x, this.p.z), this.p.z, b.vel.x * 0.88 - fz * out, rand(5, 7 + 6 * hard) * small, b.vel.z * 0.88 + fx * out, rand(0.6, 1.05), rand(1.8, 2.6 + 1.6 * hard) * small, fx * rand(1.8, 3) * size, fz * rand(1.8, 3) * size);
+    }
+    const n = Math.round((130 + 620 * hard) * MORE * much);
     for (let i = 0; i < n; i += 1) {
       const s = i % 2 ? 1 : -1;
       this.p.set(s * cut[3] * 0.96, 0, rand(cut[0] * 1.07, tail[0] * 0.88)).applyQuaternion(q).add(b.pos);
-      const out = s * rand(6, 12 + 16 * hard);
-      this.fx.add(PUFF.spray, this.p.x, this.sea(this.p.x, this.p.z), this.p.z, b.vel.x * rand(0.55, 0.95) + Math.cos(b.yaw) * out, rand(4, 8 + 13 * hard) * fine, b.vel.z * rand(0.55, 0.95) - Math.sin(b.yaw) * out, rand(0.8, 1.6), rand(1.3, 3.2 + 1.8 * hard) * size * (size < 0.9 ? fine * 0.8 : 1), WHITE);
+      const out = s * rand(5, 12 + 14 * hard) * small;
+      const top = this.sea(this.p.x, this.p.z);
+      this.fx.add(PUFF.drop, this.p.x, top, this.p.z, b.vel.x * rand(0.68, 0.96) - fz * out, rand(4, 8 + 9 * hard) * small, b.vel.z * rand(0.68, 0.96) + fx * out, rand(0.7, 1.5), bead() * 1.2 * small, WHITE);
+      if (i % 14 === 0) this.fx.add(PUFF.mist, this.p.x, top, this.p.z, b.vel.x * 0.8 - fz * out * 0.7, rand(3, 5 + 4 * hard) * small, b.vel.z * 0.8 + fx * out * 0.7, rand(0.8, 1.5), rand(1.2, 2.4 + hard) * size, WHITE);
     }
     this.wake.stamp(b.pos.x, b.pos.z, time, 6, (4 + 3 * hard) * foam, 0.9, { grow: 2.4 * foam, long: 2, turn: b.yaw });
   }

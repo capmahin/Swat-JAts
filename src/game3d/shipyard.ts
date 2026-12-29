@@ -6,6 +6,8 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { detail } from "./detail";
+import type { Body, Helm } from "./rider";
+import { artwork, WEAR_ART } from "./skins";
 import { Cage } from "./subdivide";
 import { TRACE_FN } from "./varnish";
 
@@ -59,9 +61,17 @@ export interface Crate {
 /** Bow to stern: z, keel height, chine (half width, height), gunwale (half width, height), deck edge half width, deck height, and how much the deck rises to its middle. */
 export type Station = readonly [z: number, ky: number, cx: number, cy: number, gx: number, gy: number, dx: number, dy: number, crown?: number];
 
-/** What a mirrored ray can hit on the craft itself, in its own space: centre, half size, colour. */
-export type Solid = readonly [at: P, half: P, tint: "paint" | "hide" | number];
-const SOLID_COUNT = detail.phone ? 4 : 6;
+/** What a mirrored ray can hit on the craft itself, in its own space: centre, half size, colour. A negative width makes it round. The first four count most: phones trace no more. */
+export type Solid = readonly [at: P, half: P, tint: "paint" | "hide" | "stripe" | "lip" | number];
+/** Chest and head of someone on board, for the mirrored rays. */
+export const seen = (b: Body, shell: "paint" | "lip" = "paint"): Solid[] => {
+  const [S, [hx, hy, hz]] = [b.seat.size, b.seat.hip];
+  const { x, y, z } = b.head;
+  return [[[x, (hy + y) / 2 - 0.02 * S, (hz + z) / 2], [-0.19 * S, 0.27 * S, 0.17 * S], "stripe"], [[hx, y + 0.1 * S, z - 0.012 * S], [-0.13 * S, 0.14 * S, 0.15 * S], shell]];
+};
+const SOLID_COUNT = detail.phone ? 4 : 9;
+/** Fittings are bent once more on desktops, where the camera comes close. */
+export const fine = detail.phone ? 2 : 3;
 
 /** One finished shape. The lists hold a geometry for each PART. */
 export interface Shape {
@@ -71,17 +81,17 @@ export interface Shape {
   chrome: G;
   dark: G;
   dials: G;
-  /** The one at the helm; hidden while the player looks through their eyes. */
-  pilot: G;
-  /** Riders of jet skis show from head to toe and lean into the turns around `at`. */
-  rider?: { at: P; vest: G; shell: G; visor: G };
-  /** Forearms and gloves: these stay in sight. */
-  arms?: G;
+  /** Everyone on board, the one at the helm first, and what their hands turn. */
+  crew: Body[];
+  helm: Helm;
+  /** Life rings. */
+  rings?: G;
   base: G;
   gun: G;
   gunAt: P;
   gunSize: number;
-  lamps: Array<[G, string]>;
+  /** Things that shine: shape, colour ("glow": the one of the skin) and how strongly. */
+  lamps: Array<[G, string, number?]>;
   solids: readonly Solid[];
   crate: Crate;
   pipes: P[];
@@ -219,7 +229,7 @@ export function screen(w: number, y0: number, y1: number, z: number, rake: numbe
   const low = xs.map((k) => c.point([k * w, y0, z + Math.abs(k) ** 2.4 * wrap]));
   const high = top.map((p) => c.point(p));
   for (let i = 1; i < xs.length; i += 1) c.face(PART.glass, low[i - 1], low[i], high[i], high[i - 1]);
-  return { glass: c.build(3, PARTS, 80)[PART.glass], frame: top };
+  return { glass: c.build(3, PARTS, 80)[PART.glass], frame: [[-w, y0, z + wrap], ...top, [w, y0, z + wrap]] };
 }
 
 export const tube = (list: readonly P[], r: number, seg = 40, sides = 8): G => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(list.map((p) => new THREE.Vector3(...p))), seg, r, sides);
@@ -240,6 +250,24 @@ export function dashboard(w: number, [x, y, z]: P, tilt = -0.5): { dials: G; box
   return {
     dials: new THREE.PlaneGeometry(w, w * 0.1316).translate(0, 0, w * 0.0494).rotateX(tilt).translate(x, y, z),
     box: new THREE.BoxGeometry(w * 1.05, w * 0.158, w * 0.095).rotateX(tilt).translate(x, y, z),
+  };
+}
+
+/** A steering wheel on its column, and where the right hand holds it, counted from the middle of the wheel. */
+export function wheel(x: number, y: number, z: number, dash: number): { column: G; helm: Helm; grip: { hand: P; bar: P; thick: number } } {
+  const [r, tilt, high] = [0.36, -0.5, 0.42];
+  const set = (g: G): G => g.rotateX(tilt).translate(x, y, z);
+  const axis: P = [0, -Math.sin(tilt), Math.cos(tilt)];
+  const [cs, sn] = [Math.cos(high), Math.sin(high)];
+  return {
+    column: rod([x, y - axis[1] * 0.06, z - axis[2] * 0.06], [x, y - axis[1] * 0.06 - (z - dash) * 0.5, dash], 0.045),
+    helm: {
+      chrome: join([set(new THREE.CylinderGeometry(0.075, 0.09, 0.09, 18).rotateX(Math.PI / 2)), ...[0.25, Math.PI - 0.25, -Math.PI / 2].map((w) => set(rod([0, 0, 0], [Math.cos(w) * r, Math.sin(w) * r, 0], 0.024)))]),
+      dark: join([set(new THREE.TorusGeometry(r, 0.036, 10, 36))]),
+      at: [x, y, z], axis, swing: 0.75,
+    },
+    // The tangent of the rim runs through the fist.
+    grip: { hand: [cs * r, y + sn * r * Math.cos(tilt), z + sn * r * Math.sin(tilt)], bar: [-sn, cs * Math.cos(tilt), cs * Math.sin(tilt)], thick: 0.036 },
   };
 }
 
@@ -269,7 +297,11 @@ vec3 traceBoat(vec3 o, vec3 d, vec3 world, vec3 w){
   for (int i = 0; i < ${SOLID_COUNT}; i++) {
     vec3 a = (uAt[i] - o) * inv, b = abs(inv) * uHalf[i], t0 = a - b, t1 = a + b;
     float in0 = max(max(t0.x, t0.y), t0.z), out0 = min(min(t1.x, t1.y), t1.z);
-    if (in0 < out0 && in0 > 0.03 && in0 < best) { best = in0; paint = uTint[i]; n = -sign(d) * step(t0.yzx, t0.xyz) * step(t0.zxy, t0.xyz); }
+    if (uHalf[i].x < 0.0) {
+      /* Round ones: a ball squeezed to its three half sizes. */
+      vec3 h = abs(uHalf[i]), e = (o - uAt[i]) / h, k = d / h; float A = dot(k, k), B = dot(e, k), C = B * B - A * (dot(e, e) - 1.0);
+      if (C > 0.0) { float t = (-B - sqrt(C)) / A; if (t > 0.03 && t < best) { best = t; paint = uTint[i]; n = normalize((e + k * t) / h); } }
+    } else if (in0 < out0 && in0 > 0.03 && in0 < best) { best = in0; paint = uTint[i]; n = -sign(d) * step(t0.yzx, t0.xyz) * step(t0.zxy, t0.xyz); }
   }
   if (best > 9e3) return traceWorld(world, w);
   vec3 wn = normalize(mat3(modelMatrix) * n);
@@ -278,20 +310,20 @@ vec3 traceBoat(vec3 o, vec3 d, vec3 world, vec3 w){
 vec3 vary(vec3 a, vec3 b, float t){ return mix(a, b, clamp(t, 0.0, 1.0)); }`;
 
 /** Puts the box shape, the wood or paint, and the traced coat of varnish into a standard material. */
-export function lacquer(m: THREE.MeshStandardMaterial, key: string, o: { u: Record<string, THREE.IUniform>; form: THREE.IUniform<number>; paint: THREE.Color; hide: THREE.Color; coat: number; body?: string; extra?: Record<string, THREE.IUniform>; cast: Record<string, THREE.IUniform> }): THREE.MeshStandardMaterial {
-  m.customProgramCacheKey = () => `boat-${key}`;
+export function lacquer(m: THREE.MeshStandardMaterial, key: string, o: { u: Record<string, THREE.IUniform>; form: THREE.IUniform<number>; paint: THREE.Color; hide: THREE.Color; coat: number; body?: string; art?: number; extra?: Record<string, THREE.IUniform>; cast: Record<string, THREE.IUniform> }): THREE.MeshStandardMaterial {
+  m.customProgramCacheKey = () => `boat-${key}-${o.art ?? 0}`;
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, o.u, { uForm: o.form, uPaint: { value: o.paint }, uHide: { value: o.hide } }, o.cast, o.extra);
     s.vertexShader = s.vertexShader
       .replace("#include <common>", "#include <common>\nattribute vec3 aBox; attribute float aWeight; uniform float uForm; varying vec3 vObj, vWorld, vBox; varying float vRim;")
       .replace("#include <begin_vertex>", `vec3 transformed = mix(aBox, position, uForm); vObj = position; vBox = aBox; vRim = aWeight; vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
     s.fragmentShader = s.fragmentShader
-      .replace("#include <common>", `#include <common>\n${TRACE_FN}\n${GLOSS}\n${o.extra ? "uniform vec3 uStripe, uEdge, uLip; uniform vec4 uSweep; uniform vec2 uLine; uniform float uDeck;" : ""}`)
+      .replace("#include <common>", `#include <common>\n${TRACE_FN}\n${GLOSS}\n${o.extra ? "uniform vec3 uStripe, uEdge, uLip; uniform vec4 uSweep; uniform vec2 uLine; uniform float uDeck;" : ""}\n${artwork(o.art ?? 0)}`)
       .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\nif (uForm < 0.985) normal = normalize(mix(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normal, smoothstep(0.6, 1.0, uForm)));\nvec3 coatN = normal;")
-      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>\n${o.body ?? ""}`)
+      .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>\n${o.body ?? ""}\n${o.art ? WEAR_ART : ""}`)
       .replace("#include <opaque_fragment>", `{
         vec3 w = normalize(vWorld - cameraPosition), n = inverseTransformDirection(coatN, viewMatrix), r = reflect(w, n);
-        float f = 0.045 + 0.955 * pow(1.0 - clamp(dot(-w, n), 0.0, 1.0), 5.0);
+        float f = 0.055 + 0.945 * pow(1.0 - clamp(dot(-w, n), 0.0, 1.0), 5.0);
         vec3 seen = min(traceBoat(vObj + (vec4(n, 0.0) * modelMatrix).xyz * 0.02, (vec4(r, 0.0) * modelMatrix).xyz, vWorld, r), vec3(26.0));
         outgoingLight = mix(outgoingLight, seen, f * ${o.coat.toFixed(2)});
         /* While it is still a stack of boxes, its edges glow. */
@@ -360,13 +392,13 @@ export const SKIN = `{
 }`;
 
 /** Uniforms every lacquered part of one shape reads: what its rays can hit, and the boxes it was bent from. */
-export function castOf(shape: Shape, paint: THREE.Color, hide: THREE.Color): Record<string, THREE.IUniform> {
+export function castOf(shape: Shape, paint: THREE.Color, hide: THREE.Color, stripe: THREE.Color, lip: THREE.Color): Record<string, THREE.IUniform> {
   const list = Array.from({ length: SOLID_COUNT }, (_, i) => shape.solids[i] ?? ([[0, -900, 0], [0, 0, 0], 0] as Solid));
   const { half, low, high, step, from } = shape.crate;
   return {
     uAt: { value: list.map(([at]) => new THREE.Vector3(...at)) },
     uHalf: { value: list.map(([, h]) => new THREE.Vector3(...h)) },
-    uTint: { value: list.map(([, , t]) => (t === "paint" ? paint : t === "hide" ? hide : new THREE.Color(t, t, t))) },
+    uTint: { value: list.map(([, , t]) => (t === "paint" ? paint : t === "hide" ? hide : t === "stripe" ? stripe : t === "lip" ? lip : new THREE.Color(t, t, t))) },
     uCrate: { value: new THREE.Vector4(half, low, high, step) },
     uFrom: { value: from },
   };

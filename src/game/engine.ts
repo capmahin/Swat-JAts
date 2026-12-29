@@ -26,7 +26,7 @@ import {
   jetStyle,
   setHullMaterials,
   shipGlow,
-  SHIP_COLORS,
+  skinFor,
   SHIP_JETS,
   type JetStyle,
   trace,
@@ -670,7 +670,7 @@ export class VectorlineGame {
     const j = Number.isFinite(jet) ? Math.round(jet) : 0;
     const c = Number.isFinite(color) ? Math.round(color) : 0;
     this.shipJet = clamp(j, 0, SHIP_JETS.length - 1);
-    this.shipColor = clamp(c, 0, SHIP_COLORS.length - 1);
+    this.shipColor = skinFor(this.shipJet, c);
   }
 
   public triggerScatter(): void {

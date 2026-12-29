@@ -1,49 +1,29 @@
-/** Jet skis: the JS-1 Wasp, the long JS-2 Mako, and the JS-3 Hopper, which is ridden standing. Riders are bent from boxes too. */
+/** Jet skis: the JS-1 Wasp, the long JS-2 Mako, and the JS-3 Hopper, which is ridden standing. */
 import * as THREE from "three";
-import { ball, boxes, dashboard, deckHull, gunShape, join, loft, nozzle, PART, PARTS, racks, rod, rounds, screen, tube, type Crate, type G, type P, type Shape, type Station } from "./shipyard";
+import { body, type Helm } from "./rider";
+import { bumper, cleats, strakes, strip, tabs, towRing, vents } from "./fittings";
+import { ball, boxes, dashboard, deckHull, fine, gunShape, join, nozzle, PART, PARTS, racks, rod, rounds, screen, seen, tube, type Crate, type G, type P, type Shape, type Station } from "./shipyard";
 import { Cage } from "./subdivide";
 
-/** Where the body of a rider bends. Hands, elbows, knees and feet are for the right side; the left one mirrors them. */
-interface Pose {
-  hip: P;
-  neck: P;
-  head: P;
-  shoulder: P;
-  elbow: P;
-  hand: P;
-  knee: P;
-  foot: P;
-}
-
-const mirror = ([x, y, z]: P, s: number): P => [x * s, y, z];
-
-function rider(p: Pose): { suit: G; arms: G; vest: G; shell: G; visor: G; at: P } {
-  const [hx, hy, hz] = p.head;
-  const lean = Math.atan2(p.neck[2] - p.hip[2], p.neck[1] - p.hip[1]);
-  const on = (t: number, out = 0): P => [0, p.hip[1] + (p.neck[1] - p.hip[1]) * t, p.hip[2] + (p.neck[2] - p.hip[2]) * t + out];
-  const c = new Cage();
-  loft(c, 0, [[on(-0.12), 0.26, 0.2, -lean], [on(0.05), 0.42, 0.3, -lean], [on(0.3), 0.34, 0.26, -lean]]);
-  loft(c, 1, [[on(0.22), 0.38, 0.28, -lean], [on(0.5), 0.46, 0.35, -lean], [on(0.8), 0.48, 0.34, -lean], [on(0.98), 0.26, 0.22, -lean]]);
-  const [body, vest] = c.build(2, 2, 70);
-  const suit = [body, rod(on(0.9), [hx, hy - 0.2, hz + 0.05], 0.14, 0.13)];
-  const arms: G[] = [];
-  for (const s of [-1, 1]) {
-    const [sh, el, ha, kn, ft] = [p.shoulder, p.elbow, p.hand, p.knee, p.foot].map((q) => mirror(q, s));
-    const hip: P = [s * 0.24, p.hip[1], p.hip[2]];
-    suit.push(ball(sh, 0.2), rod(sh, el, 0.17, 0.13), ball(el, 0.135), rod(hip, kn, 0.27, 0.19), ball(kn, 0.2), rod(kn, ft, 0.18, 0.12), ball([ft[0], ft[1] - 0.02, ft[2] - 0.16], 0.17, 0.85, 0.62, 1.8));
-    arms.push(rod(el, ha, 0.125, 0.09), ball(ha, 0.135, 1.1, 0.95, 1.1), ball(el, 0.132));
-  }
-  const shell = [ball([hx, hy, hz], 0.36, 0.95, 1.02, 1.12), ball([hx, hy - 0.17, hz - 0.2], 0.24, 0.98, 0.72, 1.1), new THREE.BoxGeometry(0.09, 0.1, 0.62).translate(hx, hy + 0.35, hz + 0.02)];
-  const visor = new THREE.SphereGeometry(0.375, 24, 10, Math.PI * 1.5 - 1.15, 2.3, 1.12, 0.62).scale(0.96, 1.02, 1.13).translate(hx, hy, hz);
-  return { suit: join(suit), arms: join(arms), vest: join([vest]), shell: join(shell), visor: join([visor]), at: p.hip };
-}
-
-/** Handlebar with grips, on a column. */
-const bars = (w: number, y: number, z: number, foot: P): { chrome: G[]; dark: G[] } => ({
-  chrome: [tube([[-w, y - 0.06, z + 0.16], [-w * 0.5, y + 0.03, z - 0.02], [0, y + 0.04, z - 0.06], [w * 0.5, y + 0.03, z - 0.02], [w, y - 0.06, z + 0.16]], 0.045, 30), rod(foot, [0, y + 0.02, z - 0.06], 0.08, 0.06)],
-  dark: [-1, 1].flatMap((s) => [rod([s * w * 0.7, y, z + 0.06], [s * (w + 0.06), y - 0.07, z + 0.18], 0.07), rod([s * w * 0.55, y + 0.02, z - 0.08], [s * w * 0.98, y - 0.03, z - 0.04], 0.022)]),
-});
-const mirrors = (x: number, y: number, z: number): G[] => [-1, 1].flatMap((s) => [rod([s * (x - 0.3), y - 0.16, z], [s * x, y, z], 0.03), ball([s * x, y + 0.02, z], 0.17, 1.25, 0.72, 0.6)]);
+/** Handlebar with grips on a column. It turns around the column, with the hands on it. */
+const bars = (w: number, y: number, z: number, foot: P): { column: G; helm: Helm; hand: P; bar: P } => {
+  const top: P = [0, y + 0.02, z - 0.06];
+  const long = Math.hypot(top[1] - foot[1], top[2] - foot[2]);
+  return {
+    column: rod(foot, top, 0.08, 0.06),
+    helm: {
+      chrome: join([tube([[-w, y - 0.06, z + 0.16], [-w * 0.5, y + 0.03, z - 0.02], [0, y + 0.04, z - 0.06], [w * 0.5, y + 0.03, z - 0.02], [w, y - 0.06, z + 0.16]], 0.045, 30), ball([0, y + 0.04, z - 0.06], 0.1, 1.3, 0.7, 1)]),
+      dark: join([-1, 1].flatMap((s) => [
+        rod([s * w * 0.7, y, z + 0.06], [s * (w + 0.06), y - 0.07, z + 0.18], 0.06), ball([s * (w + 0.06), y - 0.07, z + 0.18], 0.075, 0.6, 1, 1),
+        // Brake lever, and the box with the switches.
+        rod([s * w * 0.55, y + 0.02, z - 0.08], [s * w * 0.98, y - 0.03, z - 0.04], 0.022), ball([s * w * 0.56, y + 0.03, z], 0.075, 1.3, 1, 1),
+      ])),
+      at: top, axis: [0, (top[1] - foot[1]) / long, (top[2] - foot[2]) / long], swing: 0.4,
+    },
+    hand: [w * 0.9, y - 0.04, z + 0.13], bar: [w * 0.3 + 0.06, -0.07, 0.12],
+  };
+};
+const mirrors = (x: number, y: number, z: number): G[] => [-1, 1].flatMap((s) => [tube([[s * 0.4, y - 0.62, z + 0.05], [s * (x - 0.42), y - 0.26, z], [s * (x - 0.12), y - 0.05, z], [s * x, y, z]], 0.032, 14), ball([s * x, y + 0.02, z], 0.17, 1.25, 0.72, 0.6)]);
 const turret = (y: number, z: number, r: number): G => new THREE.CylinderGeometry(r, r * 1.3, 0.2, 20).translate(0, y, z);
 
 /* ---------------------------------- JS-1 --------------------------------- */
@@ -67,17 +47,19 @@ export function wasp(): Shape {
   const { glass, frame } = screen(0.56, 2.06, 2.66, -1.62, 0.5, 0.55);
   const board = dashboard(1.02, [0, 2.24, -1.02], -0.62);
   const grip = bars(0.66, 2.5, -0.62, [0, 2.0, -0.95]);
-  const r = rider({ hip: [0, 1.98, 1.02], neck: [0, 3.18, 0.42], head: [0, 3.6, 0.22], shoulder: [0.44, 3.0, 0.48], elbow: [0.84, 2.36, 0.18], hand: [0.6, 2.47, -0.52], knee: [0.72, 1.86, -0.02], foot: [0.86, 0.82, 0.5] });
+  const crew = [body({ size: 2.7, hip: [0, 2.0, 1.02], bend: [0.22, 0.62], hand: grip.hand, bar: grip.bar, thick: 0.06, elbow: [1.05, 2.3, 0.35], knee: [0.86, 2.1, -0.4], foot: [0.86, 0.94, 0.42], toe: 0.12, sole: 0.04, low: -0.01, high: 0.13, free: 1, bare: [true, false], peak: true })];
+  const hull = deckHull(WASP, crate, null, true).build(rounds, PARTS);
+  const air = vents(WASP, 2.1, 0.52, 4, 0.3);
   const pipes: P[] = [[0, 0.12, 3.82]];
   const jet = nozzle(pipes[0], 0.3);
   return {
-    hull: deckHull(WASP, crate, null, true).build(rounds, PARTS), fit: c.build(2, PARTS, 50), glass,
-    chrome: join([...grip.chrome, jet.ring, tube(frame.map(([x, y, z]): P => [x, y - 0.01, z]), 0.02, 24), tube([[-0.4, 1.5, 2.9], [-0.36, 1.86, 3.3], [0.36, 1.86, 3.3], [0.4, 1.5, 2.9]], 0.05, 24), ...mirrors(0.98, 2.3, -1.3)]),
-    dark: join([...grip.dark, jet.hole, board.box, ...racks(1.42, 0.98, 1.5, 1.7, 1.1, 0.35), ...[-1, 1].map((s) => tube(WASP.slice(0, 8).map(([z, , , , gx, gy]): P => [s * (gx + 0.03), gy - 0.03, z]), 0.075, 40))]),
-    dials: board.dials, pilot: r.suit, rider: { at: r.at, vest: r.vest, shell: r.shell, visor: r.visor }, arms: r.arms,
+    hull, fit: c.build(fine, PARTS, 50), glass,
+    chrome: join([grip.column, jet.ring, tube(frame.map(([x, y, z]): P => [x, y - 0.01, z]), 0.02, 24), tube([[-0.4, 1.5, 2.9], [-0.36, 1.86, 3.3], [0.36, 1.86, 3.3], [0.4, 1.5, 2.9]], 0.05, 24), ...mirrors(0.98, 2.3, -1.3), ...air.chrome, ...cleats(WASP, [-2.2, 2.9], 0.26), ...towRing(1.28, -3.5, 0.09)]),
+    dark: join([jet.hole, board.box, ...racks(1.42, 0.98, 1.5, 1.7, 1.1, 0.35), bumper(WASP, 0.03, 0.03, 0.075, hull), ...strakes(WASP, [0.42, 0.74], 0.035), ...air.dark, ...tabs(WASP, 0.32)]),
+    dials: board.dials, crew, helm: grip.helm,
     base: join([turret(1.72, -2.85, 0.24)]), gun: gunShape(), gunAt: [0, 1.96, -2.85], gunSize: 0.42,
-    lamps: [...[-1, 1].map((s): [G, string] => [ball([s * 0.36, 1.32, -3.28], 0.1, 1.5, 0.6, 1), "#eaf6ff"]), [ball([0, 1.12, 3.7], 0.07, 3.4, 0.7, 0.7), "#ff3a20"]],
-    solids: [[[0, 1.6, -1.6], [0.66, 0.5, 1.3], "paint"], [[0, 1.45, 1.1], [0.44, 0.45, 1.5], "hide"], [[0, 2.6, 0.7], [0.45, 0.65, 0.4], 0.05], [[0, 1.15, 3.1], [0.5, 0.28, 0.75], "paint"]],
+    lamps: [...[-1, 1].map((s): [G, string] => [ball([s * 0.36, 1.32, -3.28], 0.1, 1.5, 0.6, 1), "#eaf6ff"]), [ball([0, 1.12, 3.7], 0.07, 3.4, 0.7, 0.7), "#ff3a20"], [join(strip(WASP, -2.6, 1.3, 0.022)), "glow", 1.7]],
+    solids: [[[0, 1.6, -1.6], [0.66, 0.5, 1.3], "paint"], [[0, 1.45, 1.1], [0.44, 0.45, 1.5], "hide"], ...seen(crew[0]), [[0, 1.15, 3.1], [0.5, 0.28, 0.75], "paint"], [[0, 2.42, -0.6], [0.75, 0.07, 0.12], 0.04]],
     crate, pipes, pipe: 0.28, tips: [[-1.1, 0.7, 3.6], [1.1, 0.7, 3.6]], length: 8,
   };
 }
@@ -106,19 +88,21 @@ export function mako(): Shape {
   const { glass, frame } = screen(0.64, 2.2, 2.92, -2.05, 0.62, 0.65);
   const board = dashboard(1.12, [0, 2.38, -1.3], -0.62);
   const grip = bars(0.7, 2.62, -0.85, [0, 2.1, -1.2]);
-  const r = rider({ hip: [0, 2.08, 1.05], neck: [0, 3.18, 0.22], head: [0, 3.56, -0.04], shoulder: [0.45, 3.0, 0.32], elbow: [0.88, 2.42, 0.04], hand: [0.64, 2.58, -0.76], knee: [0.78, 1.98, -0.1], foot: [0.92, 0.88, 0.5] });
+  const crew = [body({ size: 2.75, hip: [0, 2.12, 1.05], bend: [0.34, 0.8], hand: grip.hand, bar: grip.bar, thick: 0.06, elbow: [1.1, 2.35, 0.2], knee: [0.92, 2.2, -0.5], foot: [0.92, 1.0, 0.42], toe: 0.12, sole: 0.04, low: -0.01, high: 0.12, free: 1 })];
+  const hull = deckHull(MAKO, crate, null, true).build(rounds, PARTS);
+  const air = vents(MAKO, 2.7, 0.52, 4, 0.34);
   const pipes: P[] = [[-0.38, 0.12, 4.68], [0.38, 0.12, 4.68]];
   const jets = pipes.map((p) => nozzle(p, 0.26));
   return {
-    hull: deckHull(MAKO, crate, null, true).build(rounds, PARTS), fit: c.build(2, PARTS, 50), glass,
-    chrome: join([...grip.chrome, ...jets.map((j) => j.ring), tube(frame.map(([x, y, z]): P => [x, y - 0.01, z]), 0.022, 24), ...mirrors(1.08, 2.44, -1.7), ...[-1, 1].map((s) => tube([[s * 0.95, 1.35, 0.4], [s * 1.02, 1.3, 1.6], [s * 0.94, 1.28, 3], [s * 0.86, 1.26, 4.6]], 0.1, 26, 10))]),
-    dark: join([...grip.dark, ...jets.map((j) => j.hole), board.box, ...racks(1.62, 1.12, 2.4, 1.9, 1.2, 0.4), ...[-1, 1].map((s) => tube(MAKO.map(([z, , , , gx, gy]): P => [s * (gx + 0.03), gy - 0.03, z]), 0.08, 40)),
+    hull, fit: c.build(fine, PARTS, 50), glass,
+    chrome: join([grip.column, ...jets.map((j) => j.ring), tube(frame.map(([x, y, z]): P => [x, y - 0.01, z]), 0.022, 24), ...mirrors(1.08, 2.44, -1.7), ...air.chrome, ...cleats(MAKO, [-3, 3.9], 0.28), ...towRing(1.4, -4.7, 0.1), ...[-1, 1].map((s) => tube([[s * 0.95, 1.35, 0.4], [s * 1.02, 1.3, 1.6], [s * 0.94, 1.28, 3], [s * 0.86, 1.26, 4.6]], 0.1, 26, 10))]),
+    dark: join([...jets.map((j) => j.hole), board.box, ...racks(1.62, 1.12, 2.4, 1.9, 1.2, 0.4), bumper(MAKO, 0.03, 0.03, 0.08, hull), ...strakes(MAKO, [0.42, 0.74], 0.04), ...air.dark, ...tabs(MAKO, 0.36),
       // Gills.
       ...[-1, 1].flatMap((s) => [0, 1, 2].map((i) => new THREE.BoxGeometry(0.05, 0.42 - i * 0.05, 0.07).rotateX(0.35).translate(s * 1.09, 1.48, -2.2 + i * 0.32)))]),
-    dials: board.dials, pilot: r.suit, rider: { at: r.at, vest: r.vest, shell: r.shell, visor: r.visor }, arms: r.arms,
+    dials: board.dials, crew, helm: grip.helm,
     base: join([turret(1.86, -3.7, 0.28)]), gun: gunShape(), gunAt: [0, 2.14, -3.7], gunSize: 0.5,
-    lamps: [...[-1, 1].map((s): [G, string] => [ball([s * 0.42, 1.42, -4.2], 0.1, 0.8, 0.5, 2), "#eaf6ff"]), ...[-1, 1].map((s): [G, string] => [ball([s * 0.2, 1.12, 4.72], 0.07, 2.2, 0.7, 0.7), "#ff3a20"])],
-    solids: [[[0, 1.7, -2.2], [0.78, 0.55, 1.7], "paint"], [[0, 1.5, 1.2], [0.48, 0.5, 1.8], "hide"], [[0, 2.6, 0.6], [0.46, 0.65, 0.45], 0.05], [[0, 1.2, 3.8], [0.55, 0.32, 1.0], "paint"], [[0, 2.2, 4.3], [0.1, 0.75, 0.55], "paint"]],
+    lamps: [...[-1, 1].map((s): [G, string] => [ball([s * 0.42, 1.42, -4.2], 0.1, 0.8, 0.5, 2), "#eaf6ff"]), ...[-1, 1].map((s): [G, string] => [ball([s * 0.2, 1.12, 4.72], 0.07, 2.2, 0.7, 0.7), "#ff3a20"]), [join(strip(MAKO, -3.4, 1.7, 0.024)), "glow", 1.7]],
+    solids: [[[0, 1.7, -2.2], [0.78, 0.55, 1.7], "paint"], [[0, 1.5, 1.2], [0.48, 0.5, 1.8], "hide"], ...seen(crew[0], "lip"), [[0, 1.2, 3.8], [0.55, 0.32, 1.0], "paint"], [[0, 2.2, 4.3], [0.1, 0.75, 0.55], "paint"]],
     crate, pipes, pipe: 0.25, tips: [[-1.25, 0.8, 4.5], [1.25, 0.8, 4.5]], length: 10.4,
   };
 }
@@ -139,17 +123,19 @@ export function hopper(): Shape {
   for (const s of [-1, 1]) boxes(c, PART.leather, s * 0.62, [[0.1, 0.12, 0.7, 1.0], [1.0, 0.13, 0.62, 0.94], [2.4, 0.1, 0.55, 0.78]]);
   const board = dashboard(0.72, [0, 2.78, -0.42], -0.75);
   const grip = bars(0.6, 2.98, -0.08, [0, 2.72, -0.3]);
-  const r = rider({ hip: [0, 2.26, 1.5], neck: [0, 3.52, 0.98], head: [0, 3.94, 0.8], shoulder: [0.44, 3.34, 1.02], elbow: [0.8, 2.74, 0.72], hand: [0.55, 2.96, 0.04], knee: [0.42, 1.42, 0.86], foot: [0.34, 0.6, 1.5] });
+  const crew = [body({ size: 2.7, hip: [0, 2.3, 1.5], bend: [0.3, 0.62], hand: grip.hand, bar: grip.bar, thick: 0.06, elbow: [1.05, 2.6, 0.85], knee: [0.5, 1.5, 0.2], foot: [0.34, 0.73, 1.45], toe: 0.1, sole: 0, low: -0.2, high: 0.1, free: 1, bare: [true, true], peak: true })];
+  const hull = deckHull(HOP, crate, null, true).build(rounds, PARTS);
+  const air = vents(HOP, 1.5, 0.52, 4, 0.26);
   const pipes: P[] = [[0, 0.1, 3.2]];
   const jet = nozzle(pipes[0], 0.27);
   return {
-    hull: deckHull(HOP, crate, null, true).build(rounds, PARTS), fit: c.build(2, PARTS, 50), glass: null,
-    chrome: join([...grip.chrome, jet.ring, ...[-1, 1].map((s) => tube([[s * 0.5, 1.3, -1.6], [s * 0.62, 1.45, -1], [s * 0.6, 1.2, -0.3], [s * 0.72, 1.02, 0.4]], 0.06, 20))]),
-    dark: join([...grip.dark, jet.hole, board.box, ...racks(1.16, 0.96, 0.9, 1.5, 0.85, 0.3), ...[-1, 1].map((s) => tube(HOP.map(([z, , , , gx, gy]): P => [s * (gx + 0.025), gy - 0.03, z]), 0.065, 40))]),
-    dials: board.dials, pilot: r.suit, rider: { at: r.at, vest: r.vest, shell: r.shell, visor: r.visor }, arms: r.arms,
+    hull, fit: c.build(fine, PARTS, 50), glass: null,
+    chrome: join([grip.column, jet.ring, ...air.chrome, ...towRing(1.18, -2.9, 0.08), ...[-1, 1].map((s) => tube([[s * 0.5, 1.3, -1.6], [s * 0.62, 1.45, -1], [s * 0.6, 1.2, -0.3], [s * 0.72, 1.02, 0.4]], 0.06, 20))]),
+    dark: join([jet.hole, board.box, ...racks(1.16, 0.96, 0.9, 1.5, 0.85, 0.3), bumper(HOP, 0.025, 0.03, 0.065, hull), ...strakes(HOP, [0.45], 0.032), ...air.dark]),
+    dials: board.dials, crew, helm: grip.helm,
     base: join([turret(1.52, -2.4, 0.2)]), gun: gunShape(), gunAt: [0, 1.74, -2.4], gunSize: 0.36,
-    lamps: [[ball([0, 1.2, -2.86], 0.09, 2.4, 0.6, 1), "#eaf6ff"], [ball([0, 0.46, 3.04], 0.06, 4, 0.7, 0.7), "#ff3a20"]],
-    solids: [[[0, 1.35, -1.3], [0.54, 0.35, 1.1], "paint"], [[0, 2.8, 1.25], [0.44, 0.75, 0.38], 0.05], [[0, 2.2, -1.0], [0.14, 0.5, 0.9], "paint"], [[0, 0.75, 1.3], [0.74, 0.14, 1.2], "hide"]],
+    lamps: [[ball([0, 1.2, -2.86], 0.09, 2.4, 0.6, 1), "#eaf6ff"], [ball([0, 0.46, 3.04], 0.06, 4, 0.7, 0.7), "#ff3a20"], [join(strip(HOP, -2.0, 0.8, 0.02)), "glow", 1.7]],
+    solids: [[[0, 1.35, -1.3], [0.54, 0.35, 1.1], "paint"], ...seen(crew[0]), [[0, 2.2, -1.0], [0.14, 0.5, 0.9], "paint"], [[0, 0.75, 1.3], [0.74, 0.14, 1.2], "hide"]],
     crate, pipes, pipe: 0.25, tips: [[-0.9, 0.6, 3], [0.9, 0.6, 3]], length: 6.6,
   };
 }

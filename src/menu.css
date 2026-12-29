@@ -316,7 +316,7 @@
   .mn-strip img, .mn-blank { height: 52px; }
   .mn-hangar { gap: 0 10px; }
   .mn-kinds button { flex: 1; padding: 0 8px; font-size: 13px; border-left-width: 3px; }
-  .mn-paint { flex-wrap: nowrap; }
+  .mn-paint { gap: 5px 6px; max-width: 210px; }
   .mn-paint span { display: none; }
   .mn-plan { position: fixed; top: 48px; bottom: auto; left: max(262px, calc(30vw + 22px)); width: 360px; max-height: calc(100vh - 56px); overflow-y: auto; padding: 10px 12px; }
   .mn-plan button { padding: 7px 8px; }

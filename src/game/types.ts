@@ -88,7 +88,7 @@ export interface HudState {
   /** Name of the present weather, in the 3D game. */
   weather?: string;
   /** What the touch controls show; only there while they are on screen. */
-  pad?: { autoFly: boolean; autoShot: boolean; nitro: number; burning: boolean; locked: boolean; /** Jet skis only: whether it can jump now. */ jump?: boolean };
+  pad?: { autoFly: boolean; autoShot: boolean; nitro: number; burning: boolean; locked: boolean; /** On the water only: whether it can jump now. */ jump?: boolean };
   /** What the cockpit panels show; only there while sitting in the cockpit. */
   pit?: PitState;
 }

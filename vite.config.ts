@@ -29,7 +29,6 @@ const crazyPage: Plugin = {
         .replace(/<title>[^<]*/, "<title>Jet Fang")
         .replace(/SWAT JATS|Swat Jats/g, "Jet Fang")
         .replace("three black and red jets", "three jets")
-.replace(/ *<script id="sideways">[\s\S]*?<\/script>\r?\n/, "") // Their player turns the phone itself.
         .replace("</style>", "  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; user-select: none; -webkit-user-select: none; }\n    </style>"),
       tags: [{ tag: "script", attrs: { src: "https://sdk.crazygames.com/crazygames-sdk-v3.js", defer: true }, injectTo: "head-prepend" }],
     }),

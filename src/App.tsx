@@ -22,7 +22,7 @@ import {
 } from "./components/ui";
 import { CockpitPanels } from "./components/cockpit";
 import { goWide, TouchPad, TurnPhone, usePortrait, useRightDevice, useTouch } from "./components/touch";
-import { page } from "./game/sideways";
+import { HOSTED, page } from "./game/sideways";
 import { CRAZY, TITLE } from "./game/edition";
 import type { Phase } from "./game/types";
 import { useGame } from "./game/useGame";
@@ -108,6 +108,14 @@ export default function App() {
     resume();
   }, [asking, portrait, resume]);
 
+  // On a phone the very first tap already fills the screen.
+  useEffect(() => {
+    if (!touch) return;
+    const first = (): void => goWide();
+    window.addEventListener("click", first, { capture: true, once: true });
+    return () => window.removeEventListener("click", first, true);
+  }, [touch]);
+
   const toggleFullscreen = () => {
     try {
       const top = (page() ?? window).document;
@@ -156,7 +164,7 @@ export default function App() {
           ref={canvasRef}
           className="absolute inset-0 h-full w-full touch-none select-none"
           role="application"
-          aria-label="3D flight playfield. Move the mouse to fly and aim, hold the left button to fire and charge, release to launch a power missile, right-click an enemy to lock it, and use the wheel for speed. Keys 1 to 5 choose a missile, F or the middle button fires it. Or use WASD or the arrow keys to bank and climb, Shift for nitro, X to brake, E to jump with a jet ski, C for the cockpit view, J for the next weather, T for the auto pilot, Y for auto shot, H for night vision in the cockpit, hold Space to fire and charge, release to launch it, M N B V for specials, and press P or Escape to pause. On a touch screen, the left thumb steers with the stick and the right thumb holds Fire; let go of a full Fire button for the power missile."
+          aria-label="3D flight playfield. Move the mouse to fly and aim, hold the left button to fire and charge, release to launch a power missile, right-click an enemy to lock it, and use the wheel for speed. Keys 1 to 5 choose a missile, F or the middle button fires it. Or use WASD or the arrow keys to bank and climb, Shift for nitro, X to brake, Z to jump with a boat or a jet ski, C for the cockpit view, J for the next weather, T for the auto pilot, Y for auto shot, H for night vision in the cockpit, hold Space to fire and charge, release to launch it, M N B V for specials, and press P or Escape to pause. On a touch screen, the left thumb steers with the stick and the right thumb holds Fire; let go of a full Fire button for the power missile."
         />
 
         <div className="screen-fx" aria-hidden="true" />
@@ -210,7 +218,7 @@ export default function App() {
                   </svg>
                 </button>
               ) : null}
-              {CRAZY ? null : <button
+              {HOSTED ? null : <button
                 type="button"
                 className={`pad-off icon-btn ${isFull ? "is-on" : ""}`}
                 aria-label={isFull ? "Exit fullscreen" : "Enter fullscreen"}

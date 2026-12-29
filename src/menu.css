@@ -321,6 +321,21 @@
   .mn-plan { position: fixed; top: 48px; bottom: auto; left: max(262px, calc(30vw + 22px)); width: 360px; max-height: calc(100vh - 56px); overflow-y: auto; padding: 10px 12px; }
   .mn-plan button { padding: 7px 8px; }
 }
+/* Very low: a phone held sideways in an app that keeps its own bar on the screen. */
+@media (max-height: 345px) and (orientation: landscape) {
+  .mn { padding-top: 46px; padding-bottom: 4px; }
+  .mn-lead { margin-bottom: 6px; }
+  .mn-launch { height: 40px; margin-top: 0; }
+  .mn-name { font-size: 21px; }
+  .mn-role { display: none; }
+  .mn-bars { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+  .mn-bars div { grid-template-columns: 42px 1fr; font-size: 12px; }
+  .mn-paint { max-width: none; }
+  .mn-paint button { width: 22px; height: 22px; }
+  .mn-strip img, .mn-blank { height: 44px; }
+  .mn-plan { top: 6px; max-height: calc(100vh - 12px); }
+  .mn-plan button { padding: 5px 8px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .mn-name { animation: none; }
   .mn-strip img, .mn-bars dd span { transition: none; }
@@ -433,6 +448,13 @@
   .ending-overlay .panel { max-width: 760px; }
   .ending-overlay .panel > .flex { flex-direction: row; margin-top: 12px; }
   .ending-overlay .ending-choice { flex: 1; align-content: start; }
+}
+
+@media (max-height: 345px) and (orientation: landscape) {
+  .comic-pop { padding: 6px 16px; }
+  .comic-pop .panel { padding: 8px 24px; }
+  .comic-pop .btn { height: 40px; }
+  .story-overlay { padding-top: 48px; padding-bottom: 10px; }
 }
 
 .story-close,

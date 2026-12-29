@@ -69,7 +69,7 @@ The start screen has three shelves next to the hangar strip: **Jets**, **Speedbo
 
 ### On a phone
 
-The game is always shown sideways, however you hold the phone: there is no "turn your phone" screen. Held upright, the whole picture is simply turned by a quarter, touch included. (The CrazyGames edition leaves turning to their site.)
+The game is always shown sideways, however you hold the phone: there is no "turn your phone" screen. Held upright, the whole picture is simply turned by a quarter, touch included. The first tap asks the browser for the full screen. In an app that keeps its own bar on the screen, such as Messenger, the game is shown a little smaller, so nothing is cut off. (On the CrazyGames site, Jet Fang leaves turning and full screen to their page.)
 
 - **Left thumb**: put it anywhere on the left side and move it to steer
 - **Fire**: hold it, let go when the ring is full for a power missile

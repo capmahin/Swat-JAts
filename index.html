@@ -27,6 +27,8 @@
       (function () {
         var query = location.search;
         if (/[?&]wide(?![\w-])/.test(query) || !window.matchMedia || !matchMedia("(pointer: coarse)").matches) return;
+        /* On the CrazyGames site, their page does all this. */
+        if (document.documentElement.classList.contains("crazy") && (window.top !== window || /crazygames/.test(location.hostname))) return;
         /* A page without a body never paints, so it gets one before the rest of it is called off. */
         document.write("<body>");
         document.write("<i></i>");
@@ -41,17 +43,22 @@
         frame.allow = "autoplay; fullscreen; gamepad";
         frame.src = location.pathname + query + (query ? "&" : "?") + "wide" + location.hash;
         frame.style.cssText = "position:fixed;left:0;top:0;border:0;background:#04060d;transform-origin:0 0";
+        /* Apps like Messenger keep a bar above the page. When too little height is left, the game is laid out for LOW
+           pixels and shown smaller, so nothing is cut off. */
+        var LOW = 320;
         function lay() {
           var w = window.innerWidth, h = window.innerHeight, tall = h > w, s = getComputedStyle(edge);
-          frame.style.width = (tall ? h : w) + "px";
-          frame.style.height = (tall ? w : h) + "px";
-          frame.style.transform = tall ? "translateX(" + w + "px) rotate(90deg)" : "none";
+          var k = Math.max(1, LOW / Math.max(1, Math.min(w, h)));
+          function inset(v) { return (parseFloat(v) || 0) * k + "px"; }
+          frame.style.width = Math.round((tall ? h : w) * k) + "px";
+          frame.style.height = Math.round((tall ? w : h) * k) + "px";
+          frame.style.transform = (tall ? "translateX(" + w + "px) rotate(90deg) " : "") + "scale(" + 1 / k + ")";
           /* The notch moves with the turn: the top of the phone becomes the left side of the game. */
           try {
             var inner = frame.contentDocument.documentElement.style;
-            inner.setProperty("--safe-l", tall ? s.paddingTop : s.paddingLeft);
-            inner.setProperty("--safe-r", tall ? s.paddingBottom : s.paddingRight);
-            inner.setProperty("--safe-b", tall ? s.paddingLeft : s.paddingBottom);
+            inner.setProperty("--safe-l", inset(tall ? s.paddingTop : s.paddingLeft));
+            inner.setProperty("--safe-r", inset(tall ? s.paddingBottom : s.paddingRight));
+            inner.setProperty("--safe-b", inset(tall ? s.paddingLeft : s.paddingBottom));
           } catch (e) {}
         }
         body.append(edge, frame);

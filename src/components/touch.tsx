@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
-import { CRAZY } from "../game/edition";
 import { RACK } from "../game/rack";
-import { page } from "../game/sideways";
+import { HOSTED, page } from "../game/sideways";
 import type { HudState } from "../game/types";
 import type { GameActions } from "../game/useGame";
 import type { CraftKind } from "../game/vector";
@@ -42,7 +41,7 @@ export function usePortrait(): boolean {
 /** Phones get a lighter picture, chosen when the page loads. Loads it again if a mouse turns into a finger or back, as in the phone view of a desktop browser. */
 export function useRightDevice(idle: boolean): void {
   useEffect(() => {
-    if (CRAZY || !idle) return;
+    if (HOSTED || !idle) return;
     const see = (): void => {
       if (coarse() !== detail.phone) (page() ?? window).location.reload();
     };
@@ -53,11 +52,11 @@ export function useRightDevice(idle: boolean): void {
   }, [idle]);
 }
 
-/** Fills the screen and turns it sideways, where the phone allows that. CrazyGames does both by itself. */
+/** Fills the screen and turns it sideways, where the phone allows that. CrazyGames does both by itself, and some apps with a browser inside refuse. */
 export function goWide(): void {
   // The whole page fills the screen, not the frame in it: a frame on its own would lose its turn.
   const top = page();
-  if (CRAZY || !top) return;
+  if (HOSTED || !top) return;
   const turn = (): void => {
     const way = top.screen.orientation as (ScreenOrientation & { lock?: (to: string) => Promise<void> }) | undefined;
     way?.lock?.("landscape").catch(() => undefined);

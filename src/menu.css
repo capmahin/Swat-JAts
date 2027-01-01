@@ -99,6 +99,7 @@
   font-weight: 400;
   color: var(--tide);
 }
+.mn-links .mn-battle { color: var(--beam); border-color: var(--beam); }
 .mn-links button:hover,
 .mn-links button[aria-expanded="true"] {
   color: var(--beam);

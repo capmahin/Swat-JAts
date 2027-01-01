@@ -1,0 +1,17 @@
+{
+  // The server of Team Battle. "npm run server:login" once, then "npm run server:up" after every change of the rules.
+  "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+  "name": "team-battle",
+  "main": "index.ts",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    // Pages that may use it. A new address of the game has to be added here.
+    "SITES": "https://swat-j-ats.vercel.app"
+  },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "BattleRoom" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BattleRoom"] }],
+  // Nothing is written down about players.
+  "observability": { "enabled": false }
+}

@@ -90,7 +90,7 @@ export class MissileDeck {
 
   /** Finds the cards on the page. `box` is the game canvas. Small things need fine pixels, so they get extra. */
   private measure(box: DOMRect, ratio: number): void {
-    const rects = [...document.querySelectorAll(".missile-card")].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
+    const rects = [...document.querySelectorAll(".missile-card")].filter((e) => !e.closest(".is-away")).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
     this.slots = [];
     this.uniforms.uDeck.value.set(0, 0, 0, 0);
     if (rects.length !== RACK.length) return;

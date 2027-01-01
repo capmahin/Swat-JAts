@@ -4,6 +4,8 @@ import { VectorlineGame, type GameCallbacks } from "./engine";
 import { INITIAL_HUD, type HudState, type Phase } from "./types";
 import type { EndingId } from "./story";
 import type { MetaState, PlanPerk, UpgradeKey } from "./types";
+import type { Settings } from "../battle/room";
+import type { Item } from "../battle/rules";
 import { album } from "./album";
 import { CRAZY } from "./edition";
 import { loading } from "./loading";
@@ -12,7 +14,7 @@ import { menuMusic } from "./music";
 import { portal, store } from "./portal";
 import { breathe } from "../game3d/ahead";
 import { detail } from "../game3d/detail";
-import { craftKind, SHIP_COLORS, SHIP_JETS } from "./vector";
+import { craftKind, PAINTS, SHIP_COLORS, SHIP_JETS } from "./vector";
 
 const SOUND_KEY = "vectorline.sound.v1";
 const SHIP_KEY = CRAZY ? "jetfang.ship.v1" : "swatjats.ship.v1";
@@ -208,7 +210,7 @@ function readShipPreference(): ShipSelection {
     const [jet, color] = raw.split(":").map((part) => Number.parseInt(part, 10));
     return {
       jet: clampIndex(jet, SHIP_JETS.length),
-      color: clampIndex(color, SHIP_COLORS.length),
+      color: clampIndex(color, PAINTS),
     };
   } catch {
     return { jet: 0, color: 0 };
@@ -267,6 +269,15 @@ export interface GameActions {
   steer: (x: number | null, y?: number) => void;
   /** Boats and jet skis jump. */
   jump: () => void;
+  /** Team Battle. */
+  battleStart: (settings: Settings) => void;
+  battleAgain: () => void;
+  battleBuy: (item: Item) => void;
+  battleUndo: () => void;
+  battleReady: () => void;
+  battleFlares: () => void;
+  battleNext: () => void;
+  battleList: (open: boolean) => void;
 }
 
 export interface GameController {
@@ -537,6 +548,14 @@ export function useGame(): GameController {
       pad: (on: boolean) => flight((game) => game.setPad(on)),
       steer: (x: number | null, y = 0) => flight((game) => game.thumb(x, y)),
       jump: () => flight((game) => game.jump()),
+      battleStart: (settings: Settings) => flight((game) => game.startBattle(settings)),
+      battleAgain: () => flight((game) => game.battleAgain()),
+      battleBuy: (item: Item) => flight((game) => game.battleBuy(item)),
+      battleUndo: () => flight((game) => game.battleUndo()),
+      battleReady: () => flight((game) => game.battleReady()),
+      battleFlares: () => flight((game) => game.battleFlares()),
+      battleNext: () => flight((game) => game.battleNext()),
+      battleList: (open: boolean) => flight((game) => game.battleList(open)),
       turnJet: (dx: number, dy: number) => flight((game) => game.turnShowcase(dx, dy)),
       throttle: (v: number) => flight((game) => game.setThrottle(v)),
       pickMissile: (i: number) => flight((game) => game.pickMissile(i)),
@@ -619,7 +638,7 @@ export function useGame(): GameController {
   }, []);
 
   const setColor = useCallback((color: number) => {
-    setShip((prev) => ({ ...prev, color: clampIndex(color, SHIP_COLORS.length) }));
+    setShip((prev) => ({ ...prev, color: clampIndex(color, PAINTS) }));
   }, []);
 
   return { canvasRef, trial, sketch, pictures, hud, phase, soundOn, quiet, resting, retry, ship, storyMax, endingInfo, endings, camMode, cycleCam, meta, buyUpgrade, plan, togglePlan, actions, toggleSound, setJet, setColor };

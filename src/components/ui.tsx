@@ -466,6 +466,7 @@ export function StartOverlay({
   onTogglePlan,
   pictures,
   onTurn,
+  onBattle,
 }: {
   best: number;
   onStart: () => void;
@@ -480,6 +481,8 @@ export function StartOverlay({
   onTogglePlan: (perk: PlanPerk) => void;
   pictures: string[];
   onTurn: (dx: number, dy: number) => void;
+  /** Left out where there is no Team Battle. */
+  onBattle?: () => void;
 }): ReactNode {
   const [planOpen, setPlanOpen] = useState(false);
   const last = useRef<{ x: number; y: number } | null>(null);
@@ -542,6 +545,11 @@ export function StartOverlay({
           <kbd className="only-desktop">Enter</kbd>
         </button>
         <nav className="mn-links" aria-label="Before you fly">
+          {onBattle ? (
+            <button type="button" className="mn-battle" onClick={press(onBattle)}>
+              Team Battle <b>Jets only</b>
+            </button>
+          ) : null}
           <button type="button" onClick={press(onOpenUpgrades)}>
             Upgrades <b>{salvage} salvage</b>
           </button>
@@ -585,7 +593,7 @@ export function StartOverlay({
           ))}
         </dl>
         <div className="mn-paint" role="group" aria-label="Paint">
-          {SHIP_COLORS.map((item, index) => (kind === "jet" && item.art ? null : (
+          {SHIP_COLORS.map((item, index) => ((kind === "jet" && item.art) || item.team ? null : (
             <button
               key={item.id}
               type="button"
@@ -842,7 +850,7 @@ export function WeaponButtons({
 }
 
 /** The missile rack: pick one, then fire it. The missiles themselves are drawn in 3D behind the cards (game3d/deck.ts). */
-export function MissileMenu({ rack, onPick, onFire }: { rack: RackState; onPick: (i: number) => void; /** Left out where another button fires. */ onFire?: () => void }): ReactNode {
+export function MissileMenu({ rack, onPick, onFire, count }: { rack: RackState; onPick: (i: number) => void; /** Left out where another button fires. */ onFire?: () => void; /** How many there are of each, where they have to be bought. */ count?: number[] }): ReactNode {
   const act = (run: () => void) => ({
     onPointerDown: (event: React.PointerEvent) => {
       event.preventDefault();
@@ -868,6 +876,7 @@ export function MissileMenu({ rack, onPick, onFire }: { rack: RackState; onPick:
         >
           <span className="missile-key">{i + 1}</span>
           <span className="missile-name">{m.name}</span>
+          {count ? <span className="missile-count">{count[i] || ""}</span> : null}
         </button>
       ))}
       {onFire ? <button type="button" className={`missile-fire ${loaded || rack.watching ? "is-ready" : ""}`} aria-label={rack.watching ? "Back from the missile camera (F)" : "Fire the chosen missile (F)"} style={{ "--missile": RACK[rack.pick]?.color } as React.CSSProperties} {...act(onFire)}>

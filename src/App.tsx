@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CommsToast,
   EndingOverlay,
@@ -20,14 +20,19 @@ import {
   UpgradesOverlay,
   WeaponButtons,
 } from "./components/ui";
+import { BattleList, BattleLoading, BattleLobby, BattleLost, BattleOver, BattlePause, BattleShop, BattleStatus, usualJet, type BattleChoice } from "./components/battle";
 import { CockpitPanels } from "./components/cockpit";
+import { useFriends } from "./components/friends";
 import { Rehearsal } from "./components/rehearsal";
 import { goWide, TouchPad, TurnPhone, usePortrait, useRightDevice, useTouch } from "./components/touch";
 import { HOSTED, page } from "./game/sideways";
 import { CRAZY, TITLE } from "./game/edition";
 import type { Phase } from "./game/types";
 import { useGame } from "./game/useGame";
-import { craftKind } from "./game/vector";
+import { craftKind, SHIP_JETS } from "./game/vector";
+
+/** On every page but CrazyGames' own, where there are missions only. */
+const BATTLES = !HOSTED && !new URLSearchParams(window.location.search).has("classic");
 
 function headerStatus(phase: Phase): { label: string; dot: string } {
   switch (phase) {
@@ -71,6 +76,7 @@ export default function App() {
   const { canvasRef, trial, sketch, pictures, hud, phase, soundOn, ship, storyMax, endingInfo, endings, camMode, cycleCam, meta, buyUpgrade, plan, togglePlan, actions, quiet, resting, retry, toggleSound, setJet, setColor } = useGame();
   const [storyOpen, setStoryOpen] = useState(false);
   const [upgradesOpen, setUpgradesOpen] = useState(false);
+  const [battleOpen, setBattleOpen] = useState(false);
   const [isFull, setIsFull] = useState(false);
   const inRun = phase === "playing" || phase === "paused";
   const paused = phase === "paused";
@@ -78,6 +84,10 @@ export default function App() {
   const touch = useTouch();
   const portrait = usePortrait();
   useRightDevice(phase === "menu");
+  const battle = phase === "menu" ? undefined : hud.battle;
+  const now = useRef({ phase, trial, inRoom: false });
+  /** What is driven now: a battle is always flown in a jet. */
+  const kind = battle ? "jet" : craftKind(ship.jet);
   const pad = touch && phase === "playing" && Boolean(hud.rack);
   /** Only where the page can't turn itself (sideways.ts): phones held upright are asked to turn once; whoever wants to play upright may. */
   const [uprightOk, setUprightOk] = useState(false);
@@ -133,19 +143,22 @@ export default function App() {
   // While a pop-up is open the keyboard belongs to it: Escape closes it, and
   // nothing reaches the game underneath.
   useEffect(() => {
-    if (!storyOpen && !upgradesOpen) return;
+    if (!storyOpen && !upgradesOpen && !battleOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Tab") return;
       if ((event.key === "Enter" || event.key === " ") && document.activeElement instanceof HTMLButtonElement) return;
       event.stopImmediatePropagation();
       if (event.key !== "Escape") return;
       event.preventDefault();
+      // Out of a room only with its own button: a slip of the finger would throw a friend out.
+      if (now.current.inRoom) return;
       setStoryOpen(false);
       setUpgradesOpen(false);
+      setBattleOpen(false);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [storyOpen, upgradesOpen]);
+  }, [storyOpen, upgradesOpen, battleOpen]);
 
   const closeStory = () => setStoryOpen(false);
   const startRun = () => {
@@ -153,6 +166,53 @@ export default function App() {
     actions.start();
     if (touch) goWide();
   };
+  // A phone has less room for many different jets.
+  const all = SHIP_JETS.flatMap((_, i) => (craftKind(i) === "jet" ? [i] : []));
+  const startBattle = (c: BattleChoice) => {
+    setBattleOpen(false);
+    actions.battleStart({ size: c.size, side: c.side, name: "You", jet: c.jet, phone: touch, skill: c.skill, jets: touch ? [c.jet, all.find((i) => i !== c.jet) ?? c.jet] : all });
+    if (touch) goWide();
+  };
+
+  /** A match with friends begins as soon as this game itself is ready: somebody may have come by a link a moment ago. */
+  const due = useRef<(() => void) | null>(null);
+  const friends = useFriends({
+    on: BATTLES,
+    touch,
+    jet: usualJet(ship.jet),
+    go: (line, go) => {
+      const begin = () => {
+        if (document.getElementById("cover") || now.current.trial > 0) return;
+        due.current = null;
+        setBattleOpen(false);
+        // From the result of the last match straight into the next one.
+        if (now.current.phase !== "menu") actions.toMenu();
+        const me = go.cast[go.me];
+        actions.battleStart({ size: go.cast.length / 2, side: me.side, name: me.name, jet: me.jet, phone: touch, skill: 0, jets: all, cast: go.cast, sky: go.sky, line });
+      };
+      due.current = begin;
+      begin();
+    },
+    out: () => {
+      due.current = null;
+      if (now.current.phase !== "menu" && hud.battle?.online) actions.toMenu();
+      if (now.current.phase === "menu" || hud.battle?.online) setBattleOpen(true);
+    },
+  });
+  useEffect(() => {
+    const id = window.setInterval(() => due.current?.(), 250);
+    return () => window.clearInterval(id);
+  }, []);
+  const inRoom = Boolean(friends?.hall);
+  now.current = { phase, trial, inRoom };
+  useEffect(() => {
+    if (inRoom && now.current.phase === "menu") setBattleOpen(true);
+  }, [inRoom]);
+  const leaveRoom = () => {
+    friends?.leave();
+    actions.toMenu();
+  };
+
   const resumeRun = () => {
     actions.resume();
     if (touch) goWide();
@@ -184,7 +244,7 @@ export default function App() {
             </div>
 
             <div
-              className="pad-off pointer-events-none absolute top-1/2 left-1/2 hidden -translate-x-1/2 -translate-y-1/2 items-center gap-2 font-mono text-[9.5px] tracking-[0.22em] text-white/45 uppercase md:in-[.is-flying]:flex"
+              className={`${battle ? "!hidden" : ""} pad-off pointer-events-none absolute top-1/2 left-1/2 hidden -translate-x-1/2 -translate-y-1/2 items-center gap-2 font-mono text-[9.5px] tracking-[0.22em] text-white/45 uppercase md:in-[.is-flying]:flex`}
               aria-live="polite"
             >
               <span className={`inline-block h-1 w-1 ${status.dot}`} aria-hidden="true" />
@@ -208,7 +268,7 @@ export default function App() {
                   <circle cx="9" cy="12" r="0.8" fill="currentColor" />
                 </svg>
               </button>
-              {phase === "playing" && hud.weather ? (
+              {phase === "playing" && hud.weather && !battle ? (
                 <button type="button" className="icon-btn" aria-label={`Weather: ${hud.weather}. Press for the next one (J)`} title={`Weather: ${hud.weather} (J)`} onClick={(event) => {
                   event.currentTarget.blur();
                   actions.weather();
@@ -232,7 +292,7 @@ export default function App() {
               >
                 <ScreenIcon full={isFull} />
               </button>}
-              <button
+              {battle ? null : <button
                 type="button"
                 className="pad-off icon-btn"
                 aria-label="Mission log"
@@ -244,8 +304,8 @@ export default function App() {
                 }}
               >
                 <StoryIcon />
-              </button>
-              {inRun ? (
+              </button>}
+              {inRun && battle?.stage !== "over" ? (
                 <button
                   type="button"
                   className="icon-btn"
@@ -276,20 +336,31 @@ export default function App() {
           </div>
         </header>
 
-        {inRun && !hud.pit ? <Hud hud={hud} /> : null}
-        {phase === "playing" && hud.hull <= 1 ? <div className="danger-vignette" aria-hidden="true" /> : null}
-        {phase === "playing" && !hud.hasFired && !hud.pit ? <InputHint pad={pad} kind={craftKind(ship.jet)} /> : null}
-        {phase === "playing" && hud.pit ? <CockpitPanels hud={hud} actions={actions} pad={pad} /> : null}
-        {pad ? <TouchPad hud={hud} actions={actions} kind={craftKind(ship.jet)} /> : null}
-        {phase === "playing" && !hud.pit ? (
+        {inRun && !hud.pit && !battle ? <Hud hud={hud} /> : null}
+        {phase === "playing" && hud.hull <= 1 && battle?.alive !== false ? <div className="danger-vignette" aria-hidden="true" /> : null}
+        {phase === "playing" && !hud.hasFired && !hud.pit && !battle ? <InputHint pad={pad} kind={kind} /> : null}
+        {phase === "playing" && hud.pit && !battle ? <CockpitPanels hud={hud} actions={actions} pad={pad} /> : null}
+        {/* In a battle they are there from the start, out of sight while the shop is open: building them as the fight begins would stop the picture. */}
+        {pad && battle?.stage !== "over" ? <div className={battle?.stage === "buy" ? "is-away" : "contents"}><TouchPad hud={hud} actions={actions} kind={kind} /></div> : null}
+        {phase === "playing" && battle && battle.stage !== "over" ? (
           <>
-            {craftKind(ship.jet) === "bike" ? null : <Radar hud={hud} />}
+            <BattleStatus b={battle} touch={touch} onList={actions.battleList} />
+            <Radar hud={hud} />
+            {battle.alive && hud.rack ? <div className={touch && battle.stage === "buy" ? "is-away" : "contents"}><MissileMenu rack={hud.rack} count={battle.rack} onPick={actions.pickMissile} onFire={pad ? undefined : actions.fireMissile} /></div> : null}
+            {battle.alive && !pad ? <ThrottleButtons onThrottle={actions.throttle} /> : null}
+            <BattleShop b={battle} touch={touch} onBuy={actions.battleBuy} onUndo={actions.battleUndo} onReady={actions.battleReady} />
+            {battle.listed ? <BattleList b={battle} touch={touch} onClose={() => actions.battleList(false)} /> : null}
+          </>
+        ) : null}
+        {phase === "playing" && !hud.pit && !battle ? (
+          <>
+            {kind === "bike" ? null : <Radar hud={hud} />}
             {pad ? null : <WeaponButtons hud={hud} onScatter={actions.scatter} onNova={actions.nova} onBarrage={actions.barrage} onThunder={actions.thunder} />}
             {hud.rack ? <MissileMenu rack={hud.rack} onPick={actions.pickMissile} onFire={pad ? undefined : actions.fireMissile} /> : null}
             {pad ? null : <ThrottleButtons onThrottle={actions.throttle} />}
           </>
         ) : null}
-        {phase === "playing" && hud.comms && !hud.rack?.watching ? <CommsToast comms={hud.comms} inside={Boolean(hud.pit)} /> : null}
+        {phase === "playing" && hud.comms && !hud.rack?.watching && !battle ? <CommsToast comms={hud.comms} inside={Boolean(hud.pit)} /> : null}
 
         {phase === "menu" ? (
           <StartOverlay
@@ -306,8 +377,12 @@ export default function App() {
             onTogglePlan={togglePlan}
             pictures={pictures}
             onTurn={actions.turnJet}
+            onBattle={BATTLES ? () => setBattleOpen(true) : undefined}
           />
         ) : null}
+        {battleOpen && phase === "menu" ? <BattleLobby jet={ship.jet} touch={touch} pictures={pictures} friends={friends} withFriends={inRoom || Boolean(friends?.note) || Boolean(friends?.calling)} onStart={startBattle} onClose={() => { if (friends?.calling) friends.leave(); setBattleOpen(false); }} /> : null}
+        {battle?.loading ? <BattleLoading b={battle} /> : null}
+        {battle?.lost && battle.stage !== "over" ? <BattleLost /> : null}
         {asking && phase === "paused" ? (
           <TurnPhone
             onUpright={() => {
@@ -316,6 +391,21 @@ export default function App() {
               actions.resume();
             }}
           />
+        ) : battle?.stage === "over" ? (
+          <BattleOver
+            b={battle}
+            onAgain={battle.online ? (friends?.me?.owner ? () => friends.say({ t: "start" }) : undefined) : () => {
+              if (paused) resumeRun();
+              actions.battleAgain();
+            }}
+            onRoom={battle.online ? () => {
+              actions.toMenu();
+              setBattleOpen(true);
+            } : undefined}
+            onLeave={battle.online ? leaveRoom : actions.toMenu}
+          />
+        ) : battle && paused ? (
+          <BattlePause b={battle} touch={touch} onResume={resumeRun} onLeave={battle.online ? leaveRoom : actions.toMenu} />
         ) : phase === "paused" ? (
           <PauseOverlay
             onResume={resumeRun}

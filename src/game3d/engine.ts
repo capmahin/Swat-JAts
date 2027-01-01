@@ -38,6 +38,11 @@ import { Surf } from "./surf";
 import { Debris, Vortices } from "./flow";
 import { detail } from "./detail";
 import { Tour } from "./tour";
+import { Battle, ME } from "./battle";
+import { Land, RINGS } from "../battle/place";
+import { SHOP, type Item } from "../battle/rules";
+import type { Settings } from "../battle/room";
+import { circle } from "../battle/wings";
 import type { Car } from "./streets";
 import { BIKE_SCALE, cycleEye, disposeCycles } from "./cycle";
 import { ACT_WEATHER, groundHeight, LOOKS, World } from "./world";
@@ -53,6 +58,9 @@ clearcoatSpecularDirect = min(clearcoatSpecularDirect, vec3(0.08));
 
 const V3 = THREE.Vector3;
 type V3 = THREE.Vector3;
+/** Seconds of fire that charge the power missile of a battle, and the character all its jets share. */
+const BATTLE_CHARGE = 6;
+const EVEN: JetStyle = { ...jetStyle(0), speedMul: 1 };
 const BEST_KEY = "vectorline.best.v1";
 const PACE_KEY = "swatjats.pace.v1";
 /** Milliseconds for a picture below which a graphics chip has the strength for the full edge smoothing. */
@@ -121,6 +129,8 @@ const MONSTER_LINES: Partial<Record<MonsterKind, string>> = {
 };
 
 interface Foe {
+  /** Behind a mountain or too far away, in Team Battle: the pilot does not know where it is. */
+  hidden?: boolean;
   kind: ChoirType | MonsterKind | "cantor" | "hunter";
   /** Hunters are drawn and driven by the traffic. */
   car?: Car;
@@ -453,6 +463,13 @@ export class Flight3D {
   private readonly surf: Surf;
   /** Streets, traffic and hunters. Built when the first motorbike is picked. */
   private tour: Tour | null = null;
+  /** Team Battle, while one is flown, the paint and jet to go back to, and the heights of its land once they are read. */
+  private battle: Battle | null = null;
+  private own: { jet: number; color: number } | null = null;
+  private arena: Land | null = null;
+  /** The way the jet lay when it left the circle in a ring, and how much of the turn to its new way is left. */
+  private readonly lay0 = new THREE.Quaternion();
+  private swing = 0;
   /** Kept so that its shaders stay built. */
   private spareFin: Razorfin | null = null;
   /** A carbon deck, a foam deck with a rider, and the mahogany boat: together they use every paint of the fleet. */
@@ -1188,7 +1205,7 @@ export class Flight3D {
 
   /** Brings in the next weather, by itself after a while or because the player asked for it. */
   public nextWeather(): void {
-    if (this.phase !== "playing") return;
+    if (this.phase !== "playing" || this.battle) return;
     const order = this.riding ? BIKE_ORDER : this.afloat ? BOAT_ORDER : SKY_ORDER;
     this.look(order[(order.indexOf(this.weather) + 1) % order.length], false);
     this.float(LOOKS[this.weather].name, "#a6f7c1", 18);
@@ -1269,6 +1286,7 @@ export class Flight3D {
     window.addEventListener("keydown", (e) => this.keyDown(e), opt);
     window.addEventListener("keyup", (e) => {
       this.keys.delete(e.code);
+      if (e.code === "Tab") this.battleList(false);
       if (e.code === "Space" && !this.firing()) this.release();
     }, opt);
     const calm = (): void => {
@@ -1339,6 +1357,7 @@ export class Flight3D {
       if (this.phase !== "playing") return;
       e.preventDefault();
       place(e);
+      if (this.battle && !this.alive) return this.battle.free ? this.battle.next() : undefined;
       if (e.button === 0) {
         if (this.chase) return this.endChase();
         m.fire = true;
@@ -1371,7 +1390,7 @@ export class Flight3D {
   }
 
   private takeMouse(): void {
-    if (this.mouse.on || this.autoFly) return;
+    if (this.mouse.on || this.autoFly || (this.battle && !this.battle.free)) return;
     this.mouse.on = true;
     this.mouse.grip = 0;
   }
@@ -1410,7 +1429,7 @@ export class Flight3D {
   }
 
   public toggleAuto(which: "fly" | "shot"): void {
-    if (this.phase !== "playing") return;
+    if (this.phase !== "playing" || this.battle) return;
     let on: boolean;
     if (which === "fly") {
       on = this.autoFly = !this.autoFly;
@@ -1433,7 +1452,7 @@ export class Flight3D {
   }
 
   public nextDroneOrder(): void {
-    if (this.phase !== "playing" || this.wings <= 0) return;
+    if (this.phase !== "playing" || this.battle || this.wings <= 0) return;
     this.pipMode = (this.pipMode + 1) % 3;
     this.float(["DRONES · FORM", "DRONES · HUNT", "DRONES · GUARD"][this.pipMode], "#7df9ff", 16);
     this.sfx.play("ui");
@@ -1481,12 +1500,13 @@ export class Flight3D {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     this.sfx.unlock();
     if (this.phase === "playing" && (e.code === "Space" || e.code.startsWith("Arrow"))) e.preventDefault();
+    if (this.battle && this.phase === "playing" && e.code === "Tab") e.preventDefault();
     if (e.repeat) return;
     // A focused button handles Enter and Space by itself.
     if ((e.code === "Enter" || e.code === "Space") && this.phase !== "playing" && document.activeElement instanceof HTMLButtonElement) return;
     if (e.code === "Enter" || e.code === "KeyR") {
       if (this.phase === "gameover" && this.callbacks.onRetry) return this.callbacks.onRetry();
-      if (this.phase === "gameover" || (this.phase === "menu" && e.code === "Enter") || (this.phase === "paused" && e.code === "KeyR")) return this.start();
+      if (this.phase === "gameover" || (this.phase === "menu" && e.code === "Enter") || (this.phase === "paused" && e.code === "KeyR" && !this.battle)) return this.start();
       if (this.phase === "paused") return this.resume();
     }
     if (e.code === "KeyP" || e.code === "Escape") {
@@ -1495,6 +1515,7 @@ export class Flight3D {
       return;
     }
     if (this.phase !== "playing") return;
+    if (this.battle && this.battleKey(this.battle, e)) return;
     this.keys.add(e.code);
     if (STEER_KEYS.includes(e.code) && !this.low) this.dropMouse();
     const slot = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
@@ -1579,18 +1600,22 @@ export class Flight3D {
   public pause(): void {
     if (this.phase !== "playing") return;
     this.calmInput();
+    if (this.battle) this.battle.listed = false;
+    this.battle?.online?.rest(true);
     this.sfx.duckAmbience(true);
     this.setPhase("paused");
   }
 
   public resume(): void {
     if (this.phase !== "paused") return;
+    this.battle?.online?.rest(false);
     this.sfx.duckAmbience(false);
     this.setPhase("playing");
   }
 
   public toMenu(): void {
     this.saveBest();
+    this.endBattle();
     this.clearField();
     this.alive = false;
     this.wings = 0;
@@ -1750,6 +1775,358 @@ export class Flight3D {
     this.overlay.remove();
   }
 
+  /* ------------------------------- Team Battle ------------------------------ */
+
+  /** Flies to the arena. The match begins as soon as the land there stands. */
+  public startBattle(s: Settings): void {
+    if (this.phase !== "menu" || this.battle) return;
+    const before = { jet: this.jet, color: this.color };
+    // From the water or the road into the air first.
+    if (this.low) this.setShip(s.jet, this.color);
+    this.half = false;
+    if (detail.phone) this.resize();
+    this.sfx.unlock();
+    this.calmInput();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    this.clearField();
+    this.own = before;
+    this.weapon = this.missileTier = this.laserLv = this.rank = this.chain = this.pilotLv = 1;
+    this.score = this.chainCount = this.totalKills = this.bossKills = this.xp = this.shots = this.hits = this.runTime = 0;
+    this.wings = 0;
+    this.drones.show(0);
+    this.overdrive = this.ghost = this.magnet = this.charge = this.hurt = this.gold = this.invuln = this.evadeT = this.burn = this.swing = 0;
+    this.burning = this.wantedBoost = this.autoFly = this.autoShot = this.nightOn = this.charged = false;
+    this.nitro = this.gLoad = 1;
+    this.hull = this.maxHull = 4;
+    this.alive = true;
+    this.banked = true;
+    this.setPhase("playing");
+    this.arena ??= new Land(groundHeight);
+    this.battle = new Battle({
+      scene: this.scene, camera: this.camera, hangar: this.hangar, fx: this.fx, sfx: this.sfx, mine: this.myTracers, theirs: this.foeTracers, rockets: this.rockets, carriers: this.carriers, beads: this.beads, pos: this.pos,
+      flames: (c, power) => this.flames(c, power),
+      boom: (at, size, color, drift) => this.boom(at, size, color, drift),
+      bolt: (from, to, width, life) => this.lightning(from, to, width, life),
+      sound: (name, at, pitch) => this.sound(name, at, pitch),
+      shake: (k) => (this.shake = Math.max(this.shake, k)),
+      hurt: (k) => (this.hurt = Math.max(this.hurt, k)),
+      flash: (k) => (this.world.flash = this.calm.matches ? k * 0.3 : k),
+      float: (text, color, size) => this.float(text, color, size),
+      banner: (title, sub, color, life) => (this.banner = { title, sub, color, life, t: 0 }),
+      cut: (far) => this.battleCut(far),
+      wear: (paint) => this.setShip(s.jet, paint),
+    }, this.arena, s);
+    this.battleFoes();
+    // One weather for the whole match, and one in which jets stand out against the sky: both sunsets, dusk and moonlight.
+    this.look([8, 0, 4, 3][s.sky ?? Math.floor(Math.random() * 4)], true);
+    this.weatherT = 1e9;
+    this.battleCut(true);
+    this.battlePose();
+    this.sfx.startAmbience();
+    this.hud(true);
+  }
+
+  /** The same match again, after the last one is over. */
+  public battleAgain(): void {
+    if (!this.battle || this.battle.online || this.battle.room.match.stage !== "over") return;
+    this.battle.again();
+    this.battleFoes();
+  }
+
+  private endBattle(): void {
+    if (!this.battle) return;
+    // Its jets are taken away by the battle itself.
+    this.foes = [];
+    this.battle.dispose();
+    this.battle = null;
+    if (this.own) this.setShip(this.own.jet, this.own.color);
+    this.own = null;
+    this.rackT.fill(0);
+    this.swing = 0;
+  }
+
+  /** The enemies, as the sights, the lock and the cockpit know them. */
+  private battleFoes(): void {
+    const b = this.battle!;
+    const { match, wings } = b.room;
+    this.lock = this.pinned = null;
+    this.foes = match.seats.filter((s) => s.side !== b.mySide).map((s) => ({
+      kind: "hunter", boss: false, root: b.craft(s.id)!.root, craft: null, lev: null, pos: new V3(), dir: new V3(0, 0, -1), speed: wings[s.id].speed, turn: 0, roll: 0, goal: new V3(), attack: false, modeT: 0, fireT: 0, burst: 0,
+      hp: 100, maxHp: 100, r: 9, score: 0, name: s.name.toUpperCase(), model: (SHIP_JETS[s.jet]?.name ?? "").split(" ")[0], hidden: true, seat: s.id,
+    }) as unknown as Foe);
+  }
+
+  /** Everything that only the last place or the last round had goes away. */
+  private battleCut(far: boolean): void {
+    this.camReady = false;
+    this.vortices.clear();
+    this.swing = 0;
+    if (!far) return;
+    this.fx.clear();
+    this.debris.clear();
+    this.bolts = [];
+    this.floats = [];
+    this.lock = this.pinned = null;
+    this.charge = 0;
+    this.charged = false;
+    this.nitro = 1;
+    this.burning = this.wantedBoost = false;
+    this.throttle = 0;
+    this.steerX = this.steerY = 0;
+    this.mouse.fire = false;
+    this.dropMouse();
+    if (!this.battle) return;
+    this.battlePose();
+    this.world.stream(this.pos.x, this.pos.z, 0);
+    this.settling = true;
+  }
+
+  /** In the shop, and when the match is over, the jet is where the room has put it. */
+  private battlePose(): void {
+    const w = this.battle!.mine;
+    this.pos.set(w.at.x, w.at.y, w.at.z);
+    [this.yaw, this.pitch, this.roll, this.speed] = [w.yaw, w.pitch, w.roll, w.speed];
+    this.orient();
+  }
+
+  /** Keys that mean something else in a battle. True when that is all they do. */
+  private battleKey(b: Battle, e: KeyboardEvent): boolean {
+    if (e.code === "Tab") {
+      e.preventDefault();
+      this.battleList(true);
+      return true;
+    }
+    const { match } = b.room;
+    const slot = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+    if (match.stage === "buy") {
+      if (slot) this.battleBuy(SHOP[Number(slot[1]) - 1]?.id);
+      if (e.code === "Backspace") this.battleUndo();
+      if (e.code === "Enter") this.battleReady();
+      return true;
+    }
+    if (match.stage === "over" && e.code === "Enter") {
+      this.battleAgain();
+      return true;
+    }
+    if (e.code === "Space" && !this.alive) {
+      if (b.free) b.next();
+      return true;
+    }
+    if (e.code === "KeyE") this.battleFlares();
+    // What the missions have and a battle has not.
+    return ["KeyE", "KeyG", "KeyM", "KeyN", "KeyB", "KeyV", "KeyJ", "KeyQ", "KeyT", "KeyY", "KeyZ", "Enter"].includes(e.code);
+  }
+
+  public battleBuy(item: Item | undefined): void {
+    const match = this.battle?.room.match;
+    if (!match || !item || this.phase !== "playing" || this.battle!.loading) return;
+    const no = match.refusal(match.seats[ME], item);
+    if (this.battle!.room.buy(ME, item)) {
+      // The new missile is the one that flies first.
+      const i = RACK.findIndex((r) => r.id === item);
+      if (i >= 0) this.rackPick = i;
+      this.sfx.play("powerup");
+    } else {
+      this.sfx.play("static");
+      if (no) this.tell(no.toUpperCase(), "#ffb09a");
+    }
+    this.hud(true);
+  }
+
+  public battleUndo(): void {
+    if (this.battle?.room.undo(ME)) this.sfx.play("ui");
+    this.hud(true);
+  }
+
+  public battleReady(): void {
+    const match = this.battle?.room.match;
+    if (!match || this.phase !== "playing" || this.battle!.loading || match.stage !== "buy" || match.seats[ME].ready) return;
+    this.battle!.room.ready(ME);
+    this.sfx.play("gate");
+    this.hud(true);
+  }
+
+  public battleFlares(): void {
+    const b = this.battle;
+    if (!b || this.phase !== "playing" || !this.alive) return;
+    if (b.room.match.use(ME, "flares")) b.room.flare(ME);
+    else if (b.fighting) this.tell("NO FLARES LEFT", "#ffb09a");
+    this.hud(true);
+  }
+
+  /** A short word to the player; the same one not twice at a time. */
+  private tell(text: string, color: string): void {
+    if (!this.floats.some((f) => f.text === text && f.life > 0.25)) this.float(text, color, 15);
+  }
+
+  /** Watches the next teammate. */
+  public battleNext(): void {
+    if (this.battle?.free && !this.alive) this.battle.next();
+    this.hud(true);
+  }
+
+  public battleList(open: boolean): void {
+    if (!this.battle || this.battle.listed === open) return;
+    this.battle.listed = open;
+    this.hud(true);
+  }
+
+  /** One step of a battle: the player's own jet, and then the room with everybody in it. */
+  private battleStep(b: Battle, dt: number): void {
+    this.hurt = Math.max(0, this.hurt - dt * 1.5);
+    this.lightningT = this.weatherT = 1e9;
+    if (b.loading) {
+      this.battlePose();
+      b.prepare(!this.settling);
+      return;
+    }
+    const { match } = b.room;
+    const seat = match.seats[ME];
+    const w = b.mine;
+    for (const [i, r] of RACK.entries()) this.rackT[i] = seat.pack.rack[r.id] > 0 ? 0 : r.reload;
+    if (seat.alive && b.free) {
+      this.fly(dt);
+      if (!w.circling) {
+        Object.assign(w.at, { x: this.pos.x, y: this.pos.y, z: this.pos.z });
+        Object.assign(w.way, { x: this.fwd.x, y: this.fwd.y, z: this.fwd.z });
+        [w.speed, w.roll, w.turn] = [this.speed, this.roll, 0];
+      }
+      [w.yaw, w.pitch, w.stickX, w.stickY, w.burning, w.nitro] = [this.yaw, this.pitch, this.steerX, this.steerY, this.burning, this.nitro];
+      this.battleGuns(b, dt);
+    }
+    b.update(dt, this.time);
+    const { wings } = b.room;
+    for (const f of this.foes as Array<Foe & { seat: number }>) {
+      const e = wings[f.seat];
+      const s = match.seats[f.seat];
+      f.pos.set(e.at.x, e.at.y, e.at.z);
+      f.dir.set(e.way.x, e.way.y, e.way.z);
+      f.speed = e.speed;
+      f.hp = s.alive ? s.health : 0;
+      f.hidden = !s.alive || match.stage === "buy" || !b.seen(f.seat);
+    }
+    if (this.alive && !seat.alive) {
+      this.craft.root.visible = false;
+      this.sfx.setThrust(0);
+      this.release();
+      this.lock = this.pinned = null;
+      this.deadT = 0;
+    }
+    this.alive = seat.alive;
+    this.hull = seat.alive ? Math.max(1, Math.ceil(seat.health / 25)) : 4;
+    if (seat.alive && !b.free) {
+      this.battlePose();
+      this.craft.root.visible = true;
+      this.flames(this.craft, 1);
+      this.sfx.setThrust(0.3, 0);
+      this.burn = 0;
+    } else if (!seat.alive) {
+      this.deadT += dt;
+      this.burn = 0;
+      // First a moment at the place where it happened.
+      if (this.deadT < 1.6) this.speed = 40;
+      else {
+        [this.yaw, this.pitch, this.roll, this.speed] = b.follow(this.time, this.pos);
+        this.e.set(this.pitch, this.yaw, this.roll);
+        this.fwd.set(0, 0, -1).applyEuler(this.e);
+        this.vel.copy(this.fwd).multiplyScalar(this.speed);
+      }
+    }
+    this.drawBolts(dt);
+  }
+
+  /** Inside a ring with work to do the jet flies round by itself. The stick, or the mouse, only turns the view and the gun. */
+  private orbit(ring: number, dt: number): void {
+    const w = this.battle!.mine;
+    if (!w.circling) Object.assign(w.way, { x: this.fwd.x, y: this.fwd.y, z: this.fwd.z });
+    w.speed = this.speed;
+    circle(w, RINGS[ring], dt);
+    this.yaw -= this.steerX * 1.75 * dt;
+    this.pitch = clamp(this.pitch + this.steerY * 1.4 * dt, -1.05, 1.05);
+    this.speed = w.speed;
+    this.roll = w.roll;
+    this.pos.set(w.at.x, w.at.y, w.at.z);
+    this.fwd.set(-Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), -Math.cos(this.yaw) * Math.cos(this.pitch));
+    this.vel.set(w.way.x, w.way.y, w.way.z).multiplyScalar(w.speed);
+    this.battle!.attitude(w, this.craft.root.quaternion);
+    this.craft.root.position.copy(this.pos);
+    this.craft.root.visible = true;
+    this.lay0.copy(this.craft.root.quaternion);
+    this.swing = 1;
+    this.gLoad += (2.2 - this.gLoad) * Math.min(1, dt * 4);
+    this.sfx.setThrust(0.2, this.burn);
+    this.flames(this.craft, 0.7);
+  }
+
+  /** The gun, the power missile and the lock of a battle. */
+  private battleGuns(b: Battle, dt: number): void {
+    this.fireT = Math.max(this.fireT - dt, -0.05);
+    if (this.firing() && b.fighting) {
+      this.hasFired = true;
+      this.charge = Math.min(1, this.charge + dt / BATTLE_CHARGE);
+      if (this.charge >= 1 && !this.charged) {
+        this.charged = true;
+        this.sfx.play("chargeReady");
+      }
+      if (this.fireT <= 0) {
+        this.fireT += 0.125;
+        b.room.gun(ME, this.aim(this.c), this.pos);
+        this.fx.add(PUFF.glow, this.pos.x + this.fwd.x * 10, this.pos.y + this.fwd.y * 10, this.pos.z + this.fwd.z * 10, this.vel.x * 2.2, this.vel.y * 2.2, this.vel.z * 2.2, 0.05, 1.6, "#7de8ff");
+        this.sfx.play("shoot", rand(0.94, 1.06));
+      }
+    }
+    this.updateLock(dt);
+  }
+
+  /** The locked enemy, for a missile. */
+  private get marked(): number {
+    return this.lock && this.lockT >= LOCK_TIME ? (this.lock as Foe & { seat: number }).seat : -1;
+  }
+
+  private battleMissile(b: Battle): void {
+    if (!this.alive) return b.next();
+    if (!b.fighting) return;
+    const { pack } = b.room.match.seats[ME];
+    // An empty rail: the next one that is left.
+    if (pack.rack[RACK[this.rackPick].id] < 1) {
+      const i = RACK.findIndex((r) => pack.rack[r.id] > 0);
+      if (i < 0) return this.tell("NO MISSILES LEFT", "#ffb09a");
+      this.rackPick = i;
+    }
+    if (this.marked < 0) return this.tell("KEEP AN ENEMY IN THE SIGHT TO LOCK", "#ffd76a");
+    const { id } = RACK[this.rackPick];
+    if (!b.room.match.use(ME, id)) return;
+    b.room.launch(ME, id, this.aim(new V3()), this.marked);
+    this.shake = Math.max(this.shake, 0.6);
+    this.hud(true);
+  }
+
+  /**
+   * Where the gun of a battle points: for a mouse exactly through the cursor. A thumb or the keys are coarser, so
+   * an enemy close to the sight pulls the gun a part of the way towards the place where the bullets would meet him.
+   */
+  private battleAim(b: Battle, out: V3): V3 {
+    this.sight();
+    const loose = !this.mouse.on;
+    let best = loose ? 0.9965 : 0.985;
+    let near: Foe | null = null;
+    for (const f of this.foes) {
+      if (f.hidden) continue;
+      const d = f.pos.distanceTo(this.pos);
+      const p = loose ? b.meeting(b.room.wings[(f as Foe & { seat: number }).seat], this.pos, this.speed, this.b) : f.pos;
+      const cos = this.onSight(p);
+      if (d > 1000 || cos < best) continue;
+      best = cos;
+      near = f;
+    }
+    // Both streams meet where the enemy is, or some way ahead.
+    this.aimDist = near ? Math.max(80, near.pos.distanceTo(this.pos)) : 700;
+    out.copy(this.eye).addScaledVector(this.ray, this.aimDist + this.eye.distanceTo(this.pos)).sub(this.pos).normalize();
+    if (near && loose) out.lerp(b.meeting(b.room.wings[(near as Foe & { seat: number }).seat], this.pos, this.speed, this.b).sub(this.pos).normalize(), 0.6).normalize();
+    const off = out.angleTo(this.fwd);
+    return off > GIMBAL ? out.lerp(this.fwd, 1 - GIMBAL / off).normalize() : out;
+  }
+
   /** Chooses the missile that `fireMissile` launches. */
   public pickMissile(i: number): void {
     if (this.phase !== "playing" || !RACK[i] || i === this.rackPick) return;
@@ -1761,7 +2138,9 @@ export class Flight3D {
 
   /** Launches the picked missile. While the camera follows one, it brings the view back to the jet. */
   public fireMissile(): void {
-    if (this.phase !== "playing" || !this.alive) return;
+    if (this.phase !== "playing") return;
+    if (this.battle) return this.battleMissile(this.battle);
+    if (!this.alive) return;
     if (this.chase) return this.endChase();
     const spec = RACK[this.rackPick];
     if (this.rackT[this.rackPick] > 0) {
@@ -1835,7 +2214,7 @@ export class Flight3D {
   }
 
   private ready(k: keyof typeof CD): boolean {
-    if (this.phase !== "playing" || !this.alive || this.chase || this.cd[k] > 0) return false;
+    if (this.phase !== "playing" || this.battle || !this.alive || this.chase || this.cd[k] > 0) return false;
     this.cd[k] = CD[k];
     this.hasFired = true;
     return true;
@@ -1862,6 +2241,8 @@ export class Flight3D {
   /* --------------------------------- Rules -------------------------------- */
 
   private get style(): JetStyle {
+    // All jets of a battle fly the same.
+    if (this.battle) return EVEN;
     return jetStyle(this.jet);
   }
 
@@ -2815,6 +3196,7 @@ export class Flight3D {
 
   /** Aim direction from the jet. A target close to the sight pulls the guns onto its lead point. */
   private aim(out: V3): V3 {
+    if (this.battle) return this.battleAim(this.battle, out);
     this.sight();
     let best = this.mouse.on ? 0.992 : 0.982;
     let foe: Foe | null = null;
@@ -2847,7 +3229,7 @@ export class Flight3D {
     let best = 0.965;
     let hit: Foe | null = null;
     for (const f of this.foes) {
-      const v = f.pos.distanceTo(this.pos) < LOCK_RANGE * 1.4 ? this.onSight(f.pos) : -1;
+      const v = !f.hidden && f.pos.distanceTo(this.pos) < LOCK_RANGE * 1.4 ? this.onSight(f.pos) : -1;
       if (v > best) {
         best = v;
         hit = f;
@@ -2863,13 +3245,13 @@ export class Flight3D {
 
   private updateLock(dt: number): void {
     this.sight();
-    if (this.pinned && (this.pinned.hp <= 0 || this.pinned.pos.distanceTo(this.pos) > LOCK_RANGE * 1.4)) this.pinned = null;
+    if (this.pinned && (this.pinned.hp <= 0 || this.pinned.hidden || this.pinned.pos.distanceTo(this.pos) > LOCK_RANGE * 1.4)) this.pinned = null;
     let best = this.pinned;
     if (!best) {
       let top = this.mouse.on ? 0.93 : 0.87;
       for (const f of this.foes) {
         const d = f.pos.distanceTo(this.pos);
-        if (d > LOCK_RANGE) continue;
+        if (d > LOCK_RANGE || f.hidden) continue;
         const v = this.onSight(f.pos) + (f === this.lock ? 0.012 : 0) - d / 45000;
         if (v > top) {
           top = v;
@@ -2879,7 +3261,7 @@ export class Flight3D {
     }
     // A target that slips out of the sight for a moment keeps its lock.
     const old = this.lock;
-    if (!best && old && old.hp > 0 && this.lockLost < 0.9 && this.facing(old.pos) > 0.3) {
+    if (!best && old && old.hp > 0 && !old.hidden && this.lockLost < 0.9 && this.facing(old.pos) > 0.3) {
       this.lockLost += dt;
       best = old;
     } else this.lockLost = 0;
@@ -2953,7 +3335,9 @@ export class Flight3D {
 
   private release(): void {
     if (this.phase !== "playing" || !this.alive) return;
-    if (this.charge >= 1 && !this.chase) this.launchPower();
+    if (this.battle) {
+      if (this.charge >= 1 && this.battle.fighting) this.battle.room.launch(ME, "power", this.aim(new V3()), this.marked);
+    } else if (this.charge >= 1 && !this.chase) this.launchPower();
     this.charge = 0;
     this.charged = false;
   }
@@ -3290,6 +3674,10 @@ export class Flight3D {
       for (const o of [...this.foes]) if (o.pos.distanceTo(p.at) < 75 + o.r) this.damage(o, 12 * this.power, p.at);
     }
 
+    this.drawBolts(dt);
+  }
+
+  private drawBolts(dt: number): void {
     this.boltMesh.begin();
     for (let i = this.bolts.length - 1; i >= 0; i -= 1) {
       const b = this.bolts[i];
@@ -3350,6 +3738,10 @@ export class Flight3D {
   }
 
   private hitPlayer(): void {
+    if (this.battle) {
+      if (this.battle.crash()) this.fx.explode(this.pos, 5, "#ffb060", this.vel);
+      return;
+    }
     if (!this.alive || this.invuln > 0 || this.invincible || this.chase) return;
     this.hull -= 1;
     this.invuln = 1.7;
@@ -3753,6 +4145,7 @@ export class Flight3D {
     }
     this.autoFire = aimed;
     if (this.afloat) ix = this.steerClear(ix, dt);
+    if (this.battle) ix = this.battle.fence(this.pos, this.yaw, ix);
     const ease = Math.min(1, dt * (byMouse ? 8 : 5.5));
     this.steerX += (clamp(ix, -1, 1) - this.steerX) * ease;
     this.steerY += (clamp(iy, -1, 1) - this.steerY) * ease;
@@ -3761,6 +4154,12 @@ export class Flight3D {
 
     const boost = !this.chase && (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.throttle > 0);
     this.updateNitro(boost, dt);
+    if (this.battle) {
+      const ring = this.battle.job;
+      // Boost flies out of the ring at once.
+      if (ring >= 0 && !boost) return this.orbit(ring, dt);
+      this.battle.mine.circling = 0;
+    }
     const brake = this.keys.has("KeyX") || this.throttle < 0;
     const want = CRUISE * this.style.speedMul * (this.burning ? 2.8 : boost ? 1.85 : brake ? 0.55 : 1);
     this.speed += (want - this.speed) * Math.min(1, dt * (this.burning ? 3 : 1.7));
@@ -3796,6 +4195,12 @@ export class Flight3D {
       this.pitch = Math.max(this.pitch, 0);
     }
     this.craft.root.position.copy(this.pos);
+    if (this.swing > 0) {
+      // Out of the ring: from the circle round to where the pilot looks.
+      this.swing = Math.max(0, this.swing - dt * 2.2);
+      const k = this.swing * this.swing * (3 - 2 * this.swing);
+      this.craft.root.quaternion.slerp(this.lay0, k);
+    }
 
     if (this.pos.y < 34 && ground < 0) {
       // Spray while skimming the sea.
@@ -3980,6 +4385,7 @@ export class Flight3D {
   }
 
   private simulate(dt: number): void {
+    if (this.battle) return this.battleStep(this.battle, dt);
     this.runTime += dt;
     this.invuln = Math.max(0, this.invuln - dt);
     this.hurt = Math.max(0, this.hurt - dt * 1.5);
@@ -4065,7 +4471,8 @@ export class Flight3D {
   };
 
   private step(dt: number): void {
-    if (this.phase === "playing") {
+    // With friends nobody can stop the time.
+    if (this.phase === "playing" || (this.phase === "paused" && this.battle?.online)) {
       const slow = dt * this.pace;
       this.time += slow;
       this.simulate(slow);
@@ -4165,7 +4572,7 @@ export class Flight3D {
       const gone = this.pos.distanceTo(this.home) / this.speed;
       u.uExposure.value = this.exposure * clamp(Math.min(gone + 0.15, LAP / this.speed - gone), 0, 1) * this.dawn;
       if (this.poster.stale && this.menuT > 0.5) this.wallpaper();
-    } else u.uExposure.value = this.exposure * (this.veil > 0 ? clamp(Math.abs(this.veil - 0.45) * 3.6 - 0.35, 0, 1) : 1);
+    } else u.uExposure.value = this.exposure * (this.battle ? this.battle.shade : this.veil > 0 ? clamp(Math.abs(this.veil - 0.45) * 3.6 - 0.35, 0, 1) : 1);
     if (phone) this.world.aim(this.camera);
     this.composer.render(dt);
     if (menu) this.g.clearRect(0, 0, this.W, this.H);
@@ -4316,14 +4723,16 @@ export class Flight3D {
       return;
     }
     cam.clearViewOffset();
-    if (this.phase === "paused" && (this.camReady || this.chase)) return;
+    if (this.phase === "paused" && !this.battle?.online && (this.camReady || this.chase)) return;
     if (this.chase) {
       if (this.phase === "playing" && this.followMissile(this.chase, dt)) return;
       this.endChase();
     }
     if (this.low) return this.ride(dt);
-    if (this.camMode === 3) return this.sitInside(dt);
-    const [back, up, fov] = [[27, 7.6, 62], [40, 11, 68], [19, 5.2, 58]][this.camMode];
+    // Whoever watches a teammate does so from behind.
+    const mode = this.battle && !this.alive ? this.camMode % 3 : this.camMode;
+    if (mode === 3) return this.sitInside(dt);
+    const [back, up, fov] = [[27, 7.6, 62], [40, 11, 68], [19, 5.2, 58]][mode];
     this.e.set(this.pitch * 0.92, this.yaw, this.roll * 0.3);
     this.q.setFromEuler(this.e);
     if (!this.camReady) this.camQuat.copy(this.q);
@@ -4471,6 +4880,12 @@ export class Flight3D {
   /** Lowers the render resolution when frames run long, and raises it again when they don't. */
   private tune(raw: number): void {
     if ((this.phase !== "playing" && this.phase !== "menu") || document.hidden || raw > 0.25) return;
+    if (this.battle && this.battle.shade < 1) {
+      // The land is being built behind a dark picture. That says nothing about the fight.
+      this.rest = Math.max(this.rest, 0.8);
+      this.mean = 1 / 60;
+      return;
+    }
     if (detail.phone) return this.tunePhone(raw);
     this.tuneDesk(raw);
   }
@@ -4662,6 +5077,7 @@ export class Flight3D {
     // Beside the touch controls the readings move in, clear of both thumbs.
     const pad = this.pad;
 
+    const taken: Array<[number, number]> = [];
     const edge = (at: V3, color: string, label: string): void => {
       // Arrow on an ellipse, pointing the shortest way to turn.
       this.a.copy(at).applyMatrix4(this.camera.matrixWorldInverse);
@@ -4684,7 +5100,14 @@ export class Flight3D {
       g.stroke();
       g.restore();
       g.font = mono(9);
-      text(label, x - Math.cos(w) * 24, y - Math.sin(w) * 20, color);
+      const lx = x - Math.cos(w) * 24;
+      let ly = y - Math.sin(w) * 20;
+      if (this.battle) {
+        // Targets and jets that lie the same way: one line for each.
+        while (taken.some(([tx, ty]) => Math.abs(tx - lx) < 74 && Math.abs(ty - ly) < 12)) ly += 12;
+        taken.push([lx, ly]);
+      }
+      text(label, lx, ly, color);
     };
 
     const c = this.chase;
@@ -4698,7 +5121,7 @@ export class Flight3D {
       text(pad ? "TAP BACK TO RETURN" : small ? "TAP FIRE TO GO BACK" : `F OR CLICK = BACK TO ${this.low ? this.vessel.word : "JET"}`, this.W / 2, y + 44, "rgba(255,255,255,0.7)");
     }
     for (const f of this.foes) {
-      if (c && (c.t >= 0 || f !== c.m.target)) continue;
+      if (f.hidden || (c && (c.t >= 0 || f !== c.m.target))) continue;
       const d = f.pos.distanceTo(c ? this.camera.position : this.pos);
       const front = this.project(f.pos, p);
       const on = front && p.x > 10 && p.x < this.W - 10 && p.y > 10 && p.y < this.H - 10;
@@ -4783,7 +5206,8 @@ export class Flight3D {
     g.font = mono(9);
     for (const k of c ? [] : this.pickups) if (this.project(k.mesh.position, p)) text(PICKUP_LOOK[k.type].tag, p.x, p.y - 18, PICKUP_LOOK[k.type].color);
 
-    if (this.alive && !c) {
+    if (this.battle && !this.battle.loading) this.battle.paint({ g, W: this.W, H: this.H, small, pad, time: this.time, project: (at, out) => this.project(at, out), edge, text, mono }, this.pos, this.fwd, this.speed, this.lock ? (this.lock as Foe & { seat: number }).seat : -1);
+    if (this.alive && !c && (!this.battle || this.battle.free)) {
       // Gunsight, with charge ring.
       this.aim(this.a);
       this.project(this.b.copy(this.pos).addScaledVector(this.a, this.aimDist), p);
@@ -5102,6 +5526,10 @@ export class Flight3D {
       }
       out.push({ x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, k });
     };
+    if (this.battle) {
+      this.battle.blips(push);
+      return out;
+    }
     for (const f of this.foes) push(f.pos, f.boss ? 1 : 0);
     for (const b of this.buoys) push(b.root.position, 2);
     for (const p of this.pickups) push(p.mesh.position, 3);
@@ -5125,6 +5553,7 @@ export class Flight3D {
       blips: this.blips(), act: actForSector(this.level), comms: this.comms, rank: this.rank, missileTier: this.missileTier, laserLv: this.laserLv,
       rack: { pick: this.rackPick, ready: RACK.map((x, i) => Math.round(50 * (1 - this.rackT[i] / x.reload)) / 50), view: this.chaseOn, watching: this.chase !== null },
       weather: LOOKS[this.weather].name,
+      battle: this.battle?.hud,
       pad: this.pad ? { autoFly: this.autoFly, autoShot: this.autoShot, nitro: Math.round(this.nitro * 25) / 25, burning: this.burning, locked: this.lock !== null && this.lockT >= LOCK_TIME, jump: this.low && this.vessel.jump > 0 ? this.ship.air < 0.25 : undefined } : undefined,
       pit: this.camMode !== 3 || this.low ? undefined : {
         kmh: Math.round((this.speed * 4.6) / 5) * 5, alt: Math.round((this.pos.y * 3) / 10) * 10, g: Math.round(this.gLoad * 2) / 2, nitro: Math.round(this.nitro * 50) / 50, burning: this.burning,

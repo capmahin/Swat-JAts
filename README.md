@@ -85,6 +85,37 @@ The start screen has four shelves next to the hangar strip: **Jets**, **Speedboa
 - **Tasks** on the way: Hill Run, Top Speed, Long Jump, Close Shaves, Shake Them Off.
 - A bike that is stuck backs out by itself, and if it is wedged it is set back on the road.
 
+### Team Battle
+
+Two teams of jets fight in short rounds: orange **Ember** brings a bomb to ring **A** or **B**, blue **Frost** stops them. You play against bots, or with friends in a room. Jets only, for now. All rules and prices are in `docs/team-battle.md`.
+
+Press **Team Battle** in the menu, choose your team, its size, how good the bots are and your jet, then start. A match takes 10 minutes, and a little more when the last round is still going.
+
+| Do this | Computer | Phone |
+| --- | --- | --- |
+| Buy | click, or **1** to **9** | tap |
+| Give back the last thing | **Backspace** | **Give back last** |
+| Ready | **Enter** | **Ready, go** |
+| Set or stop the bomb | fly into the ring and stay there | the same |
+| Flares, when a missile follows you | **E** | **Flares** |
+| Player list | hold **Tab** | tap the score at the top |
+| Watch the next teammate after you are shot down | **F**, **Space** or click | **Next** |
+
+Flying, shooting, missiles, nitro, the cockpit (**C**) and night vision (**H**) work as in the missions. Auto pilot, auto shot, drones and the **M N B V** weapons are off, so that it stays fair.
+
+**With friends:** press **Team Battle**, **With friends**, **Create a room**, then **Send the link**. Friends open the link, or type the 5 letters. Whoever made the room starts the battle. Bots fill the empty places, and a friend who comes late gets the jet of a bot. With a phone in the room 2 to 4 people can play, with computers only up to 10.
+
+**The server** for friends runs in your own Cloudflare account, on the free plan. Put it online once, and again after every change of the rules, the bots or the land:
+
+```
+npm run server:login
+npm run server:up
+```
+
+The first command opens the browser, where you allow it. The second one puts the server online and writes its address into `src/battle/address.ts`. Then commit and push. Until an address is there, the game shows only the matches against bots. If the game gets a new web address, add it to `SITES` in `server/wrangler.jsonc` and run `npm run server:up` again. To try everything on your own computer, run `npm run server:try` in one window and `npm run dev` in another.
+
+Where to find it: rules, bots and flying are in `src/battle/` and know nothing about the browser. `keeper.ts` is one room on the server, `line.ts` and `away.ts` are the player's side of it, `wire.ts` is the language between them. The server itself is `server/index.ts`. The 3D picture is `src/game3d/battle.ts`, the screens are `src/components/battle.tsx` and `friends.tsx` with `src/battle.css`. On the CrazyGames site and in the classic version the button is hidden.
+
 ### On a phone
 
 The game is always shown sideways, however you hold the phone: there is no "turn your phone" screen. Held upright, the whole picture is simply turned by a quarter, touch included. The first tap asks the browser for the full screen. In an app that keeps its own bar on the screen, such as Messenger, the game is shown a little smaller, so nothing is cut off. (On the CrazyGames site, Jet Fang leaves turning and full screen to their page.)

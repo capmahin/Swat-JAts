@@ -173,6 +173,8 @@ const ART: Record<string, ReactNode> = {
   nitro: <path d="M5 12.500l7-7 7 7M5 19l7-7 7 7" />,
   jump: <path d="M12 14V3m0 0L7 8m5-5 5 5M3 20c2.2-2.4 4.200-2.400 6 0s3.800 2.400 6 0 4-2.400 6 0" />,
   brake: <path d="M5 5l7 7 7-7M5 11.500l7 7 7-7" />,
+  flares: <path d="M12 2.500v6M9 11.500 5 20M15 11.500 19 20M7.800 9.500 3 13.500M16.200 9.500 21 13.500M12 12.500v8.500" />,
+  next: <path d="M4 12h15m0 0-5.500-5.500M19 12l-5.500 5.500" />,
 };
 
 function Art({ name }: { name: string }): ReactNode {
@@ -189,8 +191,21 @@ const turn = (v: number): CSSProperties => ({ "--v": Math.min(1, Math.max(0, v))
 export function TouchPad({ hud, actions, kind = "jet" }: { hud: HudState; actions: GameActions; kind?: CraftKind }): ReactNode {
   const [latched, setLatched] = useState(false);
   const since = useRef(0);
-  const { rack, pad } = hud;
+  const { rack, pad, battle } = hud;
   if (!rack || !pad) return null;
+  // Without a jet there is nothing to steer, only somebody to watch.
+  if (battle && !battle.alive) {
+    return battle.watching ? (
+      <div className="pad">
+        <div className="pad-right">
+          <button type="button" className="pad-btn pad-next is-ready" aria-label="Watch the next teammate" {...tap(actions.battleNext)}>
+            <Art name="next" />
+            <span>Next</span>
+          </button>
+        </div>
+      </div>
+    ) : null;
+  }
   const missile = RACK[rack.pick] ?? RACK[0];
   const load = rack.ready[rack.pick] ?? 0;
   const full = hud.charge >= 0.995;
@@ -214,7 +229,7 @@ export function TouchPad({ hud, actions, kind = "jet" }: { hud: HudState; action
     <div className={`pad ${hud.pit ? "is-pit" : ""}`}>
       <Stick onSteer={actions.steer} kind={kind} />
 
-      {hud.pit ? null : (
+      {hud.pit || battle ? null : (
         <div className="pad-autos" role="group" aria-label="Autopilot">
           {([[kind === "jet" ? "Auto fly" : "Auto drive", pad.autoFly, actions.autoPilot], ["Auto shot", pad.autoShot, actions.autoShot]] as const).map(([name, on, run]) => (
             <button key={name} type="button" className={on ? "is-on" : ""} aria-pressed={on} {...tap(run)}>
@@ -225,7 +240,16 @@ export function TouchPad({ hud, actions, kind = "jet" }: { hud: HudState; action
       )}
 
       <div className="pad-right" role="group" aria-label="Weapons and speed">
-        {specials.map(([id, name, v, run]) => (
+        {battle ? (
+          <button type="button" className={`pad-btn pad-flares ${battle.flares > 0 ? "is-ready" : ""}`} aria-label={`Flares, ${battle.flares} left`} {...tap(() => {
+            buzz(18);
+            actions.battleFlares();
+          })}>
+            <Art name="flares" />
+            <span>Flares</span>
+            {battle.flares > 0 ? <b>{battle.flares}</b> : null}
+          </button>
+        ) : specials.map(([id, name, v, run]) => (
           <button key={id} type="button" className={`pad-btn pad-special is-${id} ${v >= 0.995 ? "is-ready" : ""}`} style={turn(v)} aria-label={name} {...tap(() => {
             buzz(14);
             run();

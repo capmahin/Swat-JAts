@@ -993,6 +993,8 @@ export interface ShipColorway {
   trim: readonly [string, string, string, string];
   /** Artwork of boats, jet skis and motorbikes, by its number in skins.ts. Jets have none. */
   art?: number;
+  /** Worn in Team Battle only; the menu does not offer it. */
+  team?: boolean;
 }
 
 /** What a craft is: it decides how it is steered, seen and talked about. */
@@ -1147,7 +1149,18 @@ export const SHIP_COLORS: readonly ShipColorway[] = [
   { id: "rally", name: "Rally", trim: ["#f2f3f1", "#d31424", "#1a49c9", "#15171c"], glow: "#ffffff", art: 6, pal: ALLY },
   { id: "dazzle", name: "Dazzle", trim: ["#eceee9", "#2b7fc4", "#f2b41c", "#14171c"], glow: "#a8dcff", art: 7, pal: ALLY },
   { id: "gold", name: "Liquid Gold", trim: ["#121110", "#f0a81c", "#ffd766", "#fff2c0"], glow: "#ffdf8a", art: 8, pal: ALLY },
+  {
+    id: "frost",
+    name: "Frost",
+    team: true,
+    trim: ["#c9d6e4", "#1668f0", "#0b2c78", "#8fd2ff"],
+    glow: "#9fdcff",
+    pal: ALLY,
+  },
 ];
+
+/** How many of them the menu offers. */
+export const PAINTS = SHIP_COLORS.filter((c) => !c.team).length;
 
 /** Paint a craft may wear. The artwork of the water fleet does not fit a jet, which then flies in its first one. */
 export const skinFor = (jet: number, color: number): number => {

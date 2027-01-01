@@ -4,6 +4,7 @@ node_modules/
 # Built game: "npm run build" makes it again
 dist/
 dist-crazygames/
+.wrangler/
 *.tsbuildinfo
 .vite/
 

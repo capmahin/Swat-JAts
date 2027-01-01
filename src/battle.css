@@ -1,6 +1,5 @@
-/* Team Battle: lobby, shop, score and player list. Orange is the team that attacks, blue the one that defends. */
+/* Team Battle: lobby, jets left, health and player list. Ember is orange, Frost is blue. */
 .bt-hud,
-.bt-shop,
 .bt-list,
 .bt-load,
 .bt-pop {
@@ -15,7 +14,7 @@
 }
 .bt-hud .is-ember, .bt-pop .is-ember { color: var(--ember); }
 .bt-hud .is-frost, .bt-pop .is-frost { color: var(--frost); }
-.bt-hud kbd, .bt-shop kbd {
+.bt-hud kbd {
   font: 600 12px "Saira Variable", sans-serif;
   opacity: 0.7;
 }
@@ -58,6 +57,7 @@ button.bt-top {
 .bt-flying:first-child { justify-content: flex-end; }
 .bt-flying svg { width: 17px; height: 17px; fill: currentColor; }
 .bt-flying svg.is-down { fill: none; stroke: currentColor; stroke-width: 1.4; opacity: 0.45; }
+.bt-flying svg.is-back { opacity: 0.35; }
 .bt-score { min-width: 1ch; font-size: 27px; font-weight: 800; line-height: 1; text-align: center; }
 .bt-clock {
   min-width: 74px;
@@ -69,7 +69,6 @@ button.bt-top {
   text-align: center;
 }
 .bt-clock.is-late { color: var(--beam); }
-.bt-clock.is-hot { background: #c4202c; color: #fff; }
 .bt-goal {
   font-size: 15px;
   font-weight: 650;
@@ -108,7 +107,6 @@ button.bt-top {
   width: 214px;
   text-shadow: 0 1px 2px #000, 0 0 7px #000;
 }
-.bt-money { font-size: 21px; font-weight: 700; line-height: 1; color: #a6f7c1; }
 .bt-health { display: flex; align-items: center; gap: 9px; }
 .bt-health b { min-width: 3ch; font-size: 31px; font-weight: 800; line-height: 1; }
 .bt-health span {
@@ -138,7 +136,7 @@ button.bt-top {
   transform: translateX(-50%);
 }
 
-/* ------------------------------ Missiles one owns ------------------------------ */
+/* ------------------------------ Missiles one has ------------------------------ */
 
 .missile-count {
   position: absolute !important;
@@ -148,85 +146,12 @@ button.bt-top {
   color: #ffffff;
 }
 
-.is-away { display: contents; visibility: hidden; }
-
-/* ------------------------------ Shop ------------------------------ */
-
-.bt-shop {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  z-index: 24;
-  width: min(760px, calc(100vw - 32px));
-  border: 3px solid var(--ink);
-  outline: 2px solid var(--team);
-  background: rgba(24, 10, 16, 0.93);
-  transform: translate(-50%, -54%);
-  font-variant-numeric: tabular-nums;
-}
-.bt-shop.is-ember { --team: var(--ember); }
-.bt-shop.is-frost { --team: var(--frost); }
-.bt-shop header {
-  display: flex;
-  align-items: baseline;
-  gap: 18px;
-  padding: 11px 16px 9px;
-}
-.bt-shop h2 { font: 400 28px/1 "Saira Stencil One", sans-serif; color: var(--team); }
-.bt-shop header p { font-size: 24px; font-weight: 750; line-height: 1; color: #a6f7c1; }
-.bt-shop header span { margin-left: auto; font-size: 15px; text-align: right; }
-.bt-shop header small { display: block; font-size: 13px; opacity: 0.8; }
-.bt-rest { margin: 0 0 8px; font-size: 14px; text-align: center; }
-.bt-goods { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 0 2px; }
-.is-ember .bt-goods { grid-template-columns: repeat(4, 1fr); }
-.bt-goods button {
-  position: relative;
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-content: center;
-  gap: 4px 8px;
-  height: 82px;
-  padding: 0 14px 0 16px;
-  background: rgba(255, 246, 234, 0.08);
-  box-shadow: inset 4px 0 0 var(--c);
-  text-align: left;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-.bt-goods button:hover { background: rgba(255, 246, 234, 0.17); }
-.bt-goods button:active { background: rgba(255, 246, 234, 0.26); }
-.bt-goods kbd { position: absolute; top: 6px; right: 9px; }
-.bt-goods b { align-self: end; font-size: 18px; font-weight: 700; line-height: 1; }
-.bt-goods em { align-self: end; font-size: 17px; font-style: normal; font-weight: 700; line-height: 1; color: #a6f7c1; }
-.bt-goods small { grid-column: 1 / -1; font-size: 13px; line-height: 1.15; color: #f0dccb; }
-.bt-goods .is-owned { background: color-mix(in srgb, var(--c) 24%, rgba(24, 10, 16, 0.6)); }
-.bt-goods .is-off { cursor: default; }
-.bt-goods .is-off:not(.is-owned) > * { opacity: 0.45; }
-.bt-goods .is-off em { color: var(--bone); }
-.bt-shop footer { display: flex; gap: 10px; padding: 10px 14px 12px; }
-.bt-shop footer button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  height: 46px;
-  padding: 0 20px;
-  font-size: 17px;
-  font-weight: 700;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-.bt-undo { background: rgba(255, 246, 234, 0.12); }
-.bt-undo:disabled { opacity: 0.4; cursor: default; }
-.bt-go { flex: 1; background: var(--beam); color: var(--ink); }
-.bt-go:hover:not(:disabled) { background: #fff0a0; }
-.bt-go:disabled { background: #a6f7c1; cursor: default; }
-.bt-shop button:focus-visible,
 .bt-pop button:focus-visible,
 .bt-top:focus-visible { outline: 3px solid var(--bone); outline-offset: 2px; }
 
 /* ------------------------------ Player list ------------------------------ */
 
+.bt-rest { margin: 0 0 8px; font-size: 14px; text-align: center; }
 .bt-list {
   position: absolute;
   top: 50%;
@@ -415,11 +340,10 @@ button.bt-top {
 .comic-pop .panel.bt-panel.is-wide { max-width: 860px; }
 .bt-panel h2 { font-size: 44px; line-height: 1; }
 .comic-pop .panel.bt-panel > p { margin-top: 8px; font-size: 16px; }
-.comic-pop .panel.bt-panel > .bt-final { margin: 4px 0 14px; font-size: 40px; font-weight: 800; line-height: 1; }
 .bt-buttons { display: flex; gap: 14px; margin-top: 18px; }
 .bt-buttons .btn { flex: 1; padding-inline: 10px; }
 .bt-panel .bt-tables { margin-top: 18px; }
-.bt-panel.is-wide .bt-tables { margin-top: 0; }
+.bt-panel.is-wide .bt-tables { margin-top: 14px; }
 .bt-keys { display: grid; gap: 5px; margin-top: 20px; font-size: 15px; line-height: 1.25; }
 .bt-keys div { display: grid; grid-template-columns: 108px 1fr; }
 .bt-keys dt { font-weight: 700; color: var(--beam); }
@@ -439,8 +363,7 @@ button.bt-top {
 .is-touch .bt-body { top: 9px; bottom: auto; left: max(0.75rem, var(--notch-l)); gap: 3px; width: 158px; }
 .is-touch .bt-health b { font-size: 23px; }
 .is-touch .bt-health i { height: 7px; }
-.is-touch .bt-money { order: 2; font-size: 16px; }
-.is-touch .bt-gear { order: 3; gap: 2px 7px; font-size: 12.5px; }
+.is-touch .bt-gear { gap: 2px 7px; font-size: 12.5px; }
 .is-touch .bt-lost { top: 74px; padding: 7px 13px; font-size: 14px; }
 .is-touch .bt-watch { bottom: 18px; font-size: 15px; }
 
@@ -450,19 +373,6 @@ button.bt-top {
 .pad-next { --c: var(--gold); --v: 1; right: 0.4em; bottom: 0.4em; width: 5.6em; height: 5.6em; }
 
 @media (max-height: 560px) {
-  .bt-shop { top: 47px; transform: translateX(-50%); width: min(640px, calc(100vw - 24px)); }
-  .bt-shop header { padding: 5px 12px 4px; }
-  .bt-shop h2, .bt-shop header p { font-size: 19px; }
-  .bt-shop header span { font-size: 14px; line-height: 1.15; }
-  .bt-shop header small { font-size: 12px; }
-  .bt-goods button { height: clamp(44px, calc((100vh - 176px) / 3), 82px); gap: 2px 8px; padding: 0 10px 0 13px; }
-  .is-ember .bt-goods button { height: clamp(60px, calc((100vh - 174px) / 2), 92px); }
-  .bt-goods b { font-size: 16px; }
-  .bt-goods em { font-size: 15px; }
-  .bt-goods small { font-size: 12px; }
-  .bt-shop footer { gap: 8px; padding: 6px 8px 8px; }
-  .bt-shop footer button { height: 42px; font-size: 16px; }
-
   .story-overlay.bt-pop { padding: 8px max(10px, var(--notch-r, 0px)) 8px max(10px, var(--notch-l, 0px)); }
   .story-overlay.bt-pop > .bt-lobby { padding: 7px 14px 9px; }
   .bt-lobby h2 { font-size: 24px; }
@@ -512,7 +422,6 @@ button.bt-top {
   .comic-pop .panel.bt-panel { max-width: 640px; padding: 12px 20px 16px; }
   .comic-pop .panel.bt-panel > :first-child { display: block; }
   .bt-panel h2 { font-size: 28px; }
-  .comic-pop .panel.bt-panel > .bt-final { margin: 0 0 6px; font-size: 28px; }
   .bt-buttons { margin-top: 10px; }
   .bt-panel .bt-tables { margin-top: 10px; }
   .bt-keys { grid-template-columns: 1fr 1fr; margin-top: 12px; }
@@ -545,7 +454,6 @@ button.bt-top {
 
 @media (max-width: 700px) and (orientation: portrait) {
   .bt-cols, .bt-tables, .bt-door, .bt-room { grid-template-columns: 1fr; gap: 14px; }
-  .bt-goods, .is-ember .bt-goods { grid-template-columns: 1fr 1fr; }
   .bt-choice { grid-template-columns: 1fr; gap: 4px; }
   .bt-lobby footer { flex-direction: column; align-items: stretch; gap: 10px; }
   .bt-lobby footer .btn { width: 100%; }
@@ -553,7 +461,6 @@ button.bt-top {
   .is-touch .bt-head { top: 52px; }
   .is-touch .bt-body { top: 120px; }
   .is-touch .bt-news { top: 120px; }
-  .is-touch .bt-shop { top: 50%; transform: translate(-50%, -50%); }
 }
 @media (prefers-reduced-motion: reduce) {
   .bt-load i::after { animation-duration: 4s; }

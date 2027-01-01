@@ -73,10 +73,8 @@ function reason(why: End): string {
       return "This room is closed. Create a new one and send your friends the link.";
     case "full":
       return "This room is full.";
-    case "phones":
-      return `Someone in this room plays on a phone, so only ${MOST.withPhone.people} people fit in.`;
     case "old":
-      return "Your game is older than the server. Load the page again.";
+      return "Your game and the server are not the same version. Load the page again. If that does not help, the server has to be updated first.";
     case "idle":
       return "The room was closed because nothing happened for a long time.";
     case "twice":
@@ -223,7 +221,7 @@ export function FriendsDoor({ f, jet }: { f: Friends; jet: number }): ReactNode 
       <ol>
         <li><b>Create a room</b> and send your friends the link. They open it and are in, on a phone or a computer.</li>
         <li>Choose your teams. <b>Bots fill the empty places.</b></li>
-        <li>With a phone in the room, 2 to 4 people can play. With computers only, up to 10.</li>
+        <li>Up to {MOST.people} people can play, 4 in each team at most. Uneven teams are fine.</li>
       </ol>
     </div>
   );
@@ -262,10 +260,10 @@ function Invite({ code }: { code: string }): ReactNode {
 
 function Team({ hall, side, pictures, onMove }: { hall: Hall; side: Side; pictures: string[]; onMove?: () => void }): ReactNode {
   const here = hall.guests.filter((g) => g.side === side);
-  const bots = Math.max(0, hall.size - here.length);
+  const bots = Math.max(0, hall.size[side] - here.length);
   return (
     <section className={`bt-side is-${side === 0 ? "ember" : "frost"}`}>
-      <h3>{side === 0 ? "Ember" : "Frost"}<small>{side === 0 ? "brings the bomb first" : "stops the bomb first"}</small></h3>
+      <h3>{side === 0 ? "Ember" : "Frost"}<small>{hall.size[side] === 1 ? "1 jet" : `${hall.size[side]} jets`}</small></h3>
       <ul>
         {here.map((g) => (
           <li key={g.id} className={`${g.id === hall.me ? "is-me" : ""} ${g.here ? "" : "is-off"}`}>
@@ -283,9 +281,8 @@ function Team({ hall, side, pictures, onMove }: { hall: Hall; side: Side; pictur
 
 /** In a room: who is there, and on which side. `children` are the questions the owner answers. */
 export function FriendsRoom({ f, hall, pictures, children }: { f: Friends; hall: Hall; pictures: string[]; children: ReactNode }): ReactNode {
-  const most = hall.guests.some((g) => g.phone) ? MOST.withPhone.size : MOST.size;
-  const move = (side: Side): (() => void) | undefined =>
-    !hall.busy && f.me && f.me.side !== side && hall.guests.filter((g) => g.side === side).length < most ? () => f.say({ t: "set", side }) : undefined;
+  // If the other team is full, its last one comes over in exchange.
+  const move = (side: Side): (() => void) | undefined => (!hall.busy && f.me && f.me.side !== side ? () => f.say({ t: "set", side }) : undefined);
   return (
     <div className="bt-room">
       <div className="bt-sides">

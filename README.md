@@ -27,6 +27,7 @@ Fully synthesized in your browser — no audio files. The menu plays "Night Claw
 - Fly with the **mouse**: the jet turns toward the cursor and the guns aim there. **Right-click** an enemy to lock it, use the **wheel** for speed
 - Or fly with **WASD** / **arrow keys**. W climbs, S dives
 - On a **phone**: see "On a phone" below
+- **Don't touch the sea or the ground**: the jet explodes, whatever hull it has left. The auto pilot and the missile camera keep it out of trouble. Jets that are shot down burn, fall and explode below
 - **Nitro**: hold **Shift**. Fire bursts from the engines for about 4.5 seconds, then the tank refills by itself in about 6. **X** brakes
 - **Cockpit**: press **C** to sit in the pilot's seat, **C** again to go back outside. The dials and screens are live, and every button on the side panels works
   - **T** auto pilot (steer yourself at any time to take over) · **Y** auto shot · **H** night vision · round **Gun** button (hold) and red **Missile** button
@@ -77,14 +78,21 @@ The start screen has four shelves next to the hangar strip: **Jets**, **Speedboa
 | **MB-4 Nomad** | Mountain enduro |
 | **MB-5 Baron** | V-twin cruiser |
 | **MB-6 Volt** | Electric street bike |
+| **MB-7 Cricket** | Two-stroke dirt bike |
+| **MB-8 Mesa** | Desert rally bike |
+| **MB-9 Imp** | Street dirt bike |
+| **MB-10 Apex** | Race track prototype |
+| **MB-11 Margrave** | Classic racing bike |
+| **MB-12 Marlin** | Top-speed racing bike |
 
-Motorbikes are for racing. Press **Race** on the start screen and choose a race. **Career** has 12 races in three groups; a race opens when the one before it is done. **Quick race** lets you choose the road, the kind of race, the number of riders and the police yourself.
+Motorbikes are for racing. Press **Race** on the start screen and choose a race. **Career** has 15 races in three groups; a race opens when the one before it is done. **Quick race** lets you choose the road, the kind of race, the number of riders and the police yourself.
 
 | Race | How to win |
 | --- | --- |
 | **Sprint** | Finish in the first three |
 | **Knockout** | The last one at each gate is out |
 | **Time trial** | You against the clock |
+| **Checkpoints** | Reach each checkpoint before time runs out |
 | **Police run** | Reach the garage before they stop you |
 | **Duel** | Beat one rider |
 
@@ -99,29 +107,37 @@ Motorbikes are for racing. Press **Race** on the start screen and choose a race.
 | Back on the road | **R** | by itself |
 
 - The road is wide, with three lanes each way, and bends through the city, over bridges and into the mountains. Let go of the bars and the bike keeps its lane.
+- The race clock shows hundredths of a second. At every checkpoint you see how much faster (green, -) or slower (red, +) you are than your own best ride, the gold time or the nearest rider.
 - Nitro fills when you ride close past cars, behind another rider, or jump off a ramp.
 - **Police**: the stars by the map show how badly they want you. They ram, and from three stars on they block the road: look for the gap. If you stand still beside them, you are caught.
 - **Easy**, **Normal** and **Hard** change how fast the others ride and how much the bike helps in bends.
 
 ### Team Battle
 
-Two teams of jets fight in short rounds: orange **Ember** brings a bomb to ring **A** or **B**, blue **Frost** stops them. You play against bots, or with friends in a room. Jets only, for now. All rules and prices are in `docs/team-battle.md`.
+Two teams of jets fight, orange **Ember** and blue **Frost**. Whoever shoots down all enemy jets wins. You play against bots, or with friends in a room. Jets only, for now. All rules are in `docs/team-battle.md`.
 
-Press **Team Battle** in the menu, choose your team, its size, how good the bots are and your jet, then start. A match takes 10 minutes, and a little more when the last round is still going.
+Press **Team Battle** in the menu and choose:
+
+- **Teams**: 1 v 1, 1 v 2, 1 v 3, 2 v 2, 2 v 3, 3 v 3 or 4 v 4. A smaller team gets armour that mends itself
+- **Minutes**: 2, 5, 7 or 10. Longer matches have more jets for each team
+- **Bots**: Easy, Normal or Hard
+
+In the battle:
+
+- Who is shot down gets the next jet after 5 seconds, as long as the team has one
+- The red wall closes in. Outside it you lose health
+- Fly through crates for missiles, armour, repairs, flares and a stronger gun
+- A jet that touches the ground or the sea explodes
 
 | Do this | Computer | Phone |
 | --- | --- | --- |
-| Buy | click, or **1** to **9** | tap |
-| Give back the last thing | **Backspace** | **Give back last** |
-| Ready | **Enter** | **Ready, go** |
-| Set or stop the bomb | fly into the ring and stay there | the same |
 | Flares, when a missile follows you | **E** | **Flares** |
 | Player list | hold **Tab** | tap the score at the top |
-| Watch the next teammate after you are shot down | **F**, **Space** or click | **Next** |
+| Watch the next teammate when you have no jet left | **F**, **Space** or click | **Next** |
 
 Flying, shooting, missiles, nitro, the cockpit (**C**) and night vision (**H**) work as in the missions. Auto pilot, auto shot, drones and the **M N B V** weapons are off, so that it stays fair.
 
-**With friends:** press **Team Battle**, **With friends**, **Create a room**, then **Send the link**. Friends open the link, or type the 5 letters. Whoever made the room starts the battle. Bots fill the empty places, and a friend who comes late gets the jet of a bot. With a phone in the room 2 to 4 people can play, with computers only up to 10.
+**With friends:** press **Team Battle**, **With friends**, **Create a room**, then **Send the link**. Friends open the link, or type the 5 letters. Whoever made the room starts the battle. Up to 8 people can play, on phones and computers together. Bots fill the empty places, and a friend who comes late gets the jet of a bot.
 
 **The server** for friends runs in your own Cloudflare account, on the free plan. Put it online once, and again after every change of the rules, the bots or the land:
 
@@ -130,9 +146,9 @@ npm run server:login
 npm run server:up
 ```
 
-The first command opens the browser, where you allow it. The second one puts the server online and writes its address into `src/battle/address.ts`. Then commit and push. Until an address is there, the game shows only the matches against bots. If the game gets a new web address, add it to `SITES` in `server/wrangler.jsonc` and run `npm run server:up` again. To try everything on your own computer, run `npm run server:try` in one window and `npm run dev` in another.
+The first command opens the browser, where you allow it. The second one puts the server online and writes its address into `src/battle/address.ts`. Then commit and push. Until an address is there, the game shows only the matches against bots. If the game gets a new web address, add it to `SITES` in `server/wrangler.jsonc` and run `npm run server:up` again. To try everything on your own computer, run `npm run server:try` in one window and `npm run dev` in another: the game from `npm run dev` always uses the server on your own computer.
 
-Where to find it: rules, bots and flying are in `src/battle/` and know nothing about the browser. `keeper.ts` is one room on the server, `line.ts` and `away.ts` are the player's side of it, `wire.ts` is the language between them. The server itself is `server/index.ts`. The 3D picture is `src/game3d/battle.ts`, the screens are `src/components/battle.tsx` and `friends.tsx` with `src/battle.css`. On the CrazyGames site and in the classic version the button is hidden.
+Where to find it: rules, bots and flying are in `src/battle/` and know nothing about the browser. `keeper.ts` is one room on the server, `line.ts` and `away.ts` are the player's side of it, `wire.ts` is the language between them. The server itself is `server/index.ts`. The 3D picture is `src/game3d/battle.ts`, with the red wall and the crates in `arena.ts` and burning jets on their way down in `falls.ts`. The screens are `src/components/battle.tsx` and `friends.tsx` with `src/battle.css`. On the CrazyGames site and in the classic version the button is hidden.
 
 ### On a phone
 
@@ -174,13 +190,13 @@ Everything is generated in code when the game starts; no image or model files ar
 - **Planar reflection**: the scene is drawn again from below the waterline and mirrored in the sea and on wet roads (`mirror.ts`).
 - **Volumetric light**: lighthouse beams and sun shafts are marched through mist against the scene depth (`volumetric.ts`).
 - **Loader on the cover**: a missile flies to its target while a number counts from 0 to 100 %. The number is real: download, painting the surfaces, building the world, shaders, hangar pictures. The cover and the loader are plain HTML at the top of `index.html` (`#load`, `#loader`), and `coverFirst` in `vite.config.ts` moves styles and code behind them, so they show before the game has arrived. `src/game/loading.ts` holds the share of each part, `src/game3d/ahead.ts` paints the surfaces one by one, and `open` in `engine.ts` lets the graphics driver build the shaders side by side.
-- **Smooth on computers**: everything that is slow the first time happens behind the cover: each shader is drawn once into the picture, its shadow and the mirror (`rehearse` in `engine.ts`), and the flight's instruments are drawn once, too faint to see (`components/rehearsal.tsx`). Jumps to another place build their land in small portions while the picture is dark (`settle`). `pace.ts` times the graphics chip and gives the picture as many pixels as fit into a 60th of a second, remembered for each kind of craft. `src/game/album.ts` keeps the hangar pictures for the next visit. Phones have their own way (`tunePhone`).
+- **Smooth on computers**: everything that is slow the first time happens behind the cover: each shader is drawn once into the picture, its shadow and the mirror (`rehearse` in `engine.ts`), and the flight's instruments are drawn once, too faint to see (`components/rehearsal.tsx`), on phones together with the touch buttons. Jumps to another place build their land in small portions while the picture is dark (`settle`). `pace.ts` times the graphics chip and gives the picture as many pixels as fit into a 60th of a second, remembered for each kind of craft. `src/game/album.ts` keeps the hangar pictures for the next visit. Phones have their own way (`tunePhone`).
 - **Menu, cover and icon**: the start screen is a flight through the game's own world, with another weather each time round, and with its fractal mountains, trees, sea, volumetric clouds, god rays, smoke particles and wingtip vortices. `poster.ts` places the title, the five missiles and two drones around the chosen jet and takes a picture of the same world as wallpaper for the other menus. The lettering is drawn from code (`logo.ts`). `tools/cover-art.ts` photographs `cover.webp` and `cover-tall.webp` in the game itself, and `tools/cover.ts` draws the icon.
 - **Terrain**: ridged fractal mountains, worn by a simulated erosion pass, with bare rock on the cliffs (`terrain.ts`).
 - **Speedboats and jet skis**: a stack of boxes rounded by Catmull-Clark subdivision (`subdivide.ts`; the start screen shows it happen). Every pixel of the varnish sends out a ray that finds sky, clouds, sun, coast, waves or the craft itself (`varnish.ts`). `shipyard.ts` holds the tools, `riptide.ts`, `speedboats.ts` and `jetskis.ts` the shapes, `fittings.ts` the small parts, `rider.ts` the people on board, `skins.ts` the eight drawn skins, `boat.ts` the paint, and `fleet.ts` the numbers for speed, floating, spray and cameras. A new craft needs a shape, a paint and a row of numbers.
-- **Motorbikes**: panels cut, bent and given a rolled edge, held by real screws (`plate.ts`, `motorbikes.ts`, `cycle.ts`). The rider's arms and legs reach for bars and pegs by inverse kinematics (`rider.ts`). Two wheels with springs and grip follow the ground (`riding.ts`).
+- **Motorbikes**: panels cut, bent and given a rolled edge, held by real screws (`plate.ts`, `motorbikes.ts`, `dirtbikes.ts`, `racebikes.ts`, `cycle.ts`). The rider's arms and legs reach for bars and pegs by inverse kinematics (`rider.ts`). Two wheels with springs and grip follow the ground (`riding.ts`).
 - **Town**: every building is worked out from a number, with rooms behind the windows (`town.ts`, `facade.ts`). Drivers with their own mind (`cars.ts`, `streets.ts`), lights that move and fall on everything (`lights.ts`), and wrecks cut into real pieces (`fracture.ts`). `tour.ts` joins it all and draws the HUD.
-- **Races**: `src/race/career.ts` holds the riders, roads and races, `race.ts` how the others ride, the police and who wins, and `course.ts` the arches and arrow boards. Only riders see the wide, winding road (`roads.ts`); for all other craft it stays as it was. The screens are in `components/race.tsx`, and the race song is made from notes in `music.ts`.
+- **Races**: `src/race/career.ts` holds the riders, roads and races, `race.ts` how the others ride, the police and who wins, `clock.ts` the time in hundredths, and `course.ts` the arches and arrow boards. Only riders see the wide, winding road (`roads.ts`); for all other craft it stays as it was. The screens are in `components/race.tsx`, and the race song is made from notes in `music.ts`.
 - **Fire, rain and speed**: burning wrecks are volumes with depth and heat (`volumetric.ts`), wet roads mirror the street (`mirror.ts`), and only the world is smeared by speed, not the rider (`engine.ts`).
 - **Open sea**: Gerstner waves, and a map of foam and ridges that hulls and monsters leave behind (`world.ts`, `wake.ts`). Buoyancy pushes on many points of the hull, so it climbs, leaps and lands (`buoyancy.ts`). Spray is made of particles lit by the sunset (`surf.ts`, `effects.ts`).
 - **Sea monsters** use the same things: ray traced wet skin, spray, foam, and they rock in the waves. `monsters.ts`, `razorfin.ts`

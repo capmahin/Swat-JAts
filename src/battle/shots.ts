@@ -12,8 +12,6 @@ export interface Mark {
   /** The way it flies, one metre long. */
   way: Point;
   speed: number;
-  /** How fast it turns in a ring, radians a second, or 0. */
-  turn: number;
 }
 export interface Bullet {
   p: Point;
@@ -80,17 +78,15 @@ export interface Ears {
 
 const dist = (a: Point, b: Point): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-/** Where something of speed `s` leaving `from` now meets a jet that keeps its course, or its circle. */
+/** Where something of speed `s` leaving `from` now meets a jet that keeps its course. */
 export function meet(from: Point, m: Mark, s: number, out: Point): Point {
   const [x, y, z] = [m.at.x - from.x, m.at.y - from.y, m.at.z - from.z];
   const dot = (x * m.way.x + y * m.way.y + z * m.way.z) * m.speed;
   const k = s * s - m.speed * m.speed;
   const t = k > 1 ? Math.min(3, (dot + Math.sqrt(dot * dot + k * (x * x + y * y + z * z))) / k) : 0;
-  const on = m.turn ? (Math.sin(m.turn * t) / m.turn) * m.speed : m.speed * t;
-  const side = m.turn ? ((1 - Math.cos(m.turn * t)) / m.turn) * m.speed : 0;
-  out.x = m.at.x + m.way.x * on - m.way.z * side;
+  out.x = m.at.x + m.way.x * m.speed * t;
   out.y = m.at.y + m.way.y * m.speed * t;
-  out.z = m.at.z + m.way.z * on + m.way.x * side;
+  out.z = m.at.z + m.way.z * m.speed * t;
   return out;
 }
 

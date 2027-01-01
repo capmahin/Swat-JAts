@@ -56,7 +56,26 @@
 .rc-place li.is-out { opacity: 0.5; }
 
 .rc-top { position: absolute; top: 9px; left: 50%; display: grid; width: min(430px, 38vw); justify-items: center; gap: 7px; transform: translateX(-50%); }
-.rc-time { min-width: 128px; padding: 5px 20px; background: var(--plate); clip-path: polygon(0 0, 100% 0, calc(100% - 12px) 100%, 12px 100%); font-size: 27px; font-weight: 750; line-height: 1; text-align: center; }
+.rc-time { display: flex; align-items: baseline; justify-content: center; gap: 14px; min-width: 190px; padding: 6px 26px 7px; background: var(--plate); clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 14px 100%); font-size: 37px; font-weight: 800; line-height: 1; contain: content; }
+/* A countdown is yellow like the signs, and red once it is nearly out. */
+.rc-time.is-rush { min-width: 250px; color: var(--beam); font-size: 46px; }
+.rc-time small { min-width: 58px; font-size: 18px; font-weight: 600; color: var(--bone); }
+.rc-time.is-low { background: #c4202c; color: #fff; animation: rc-beat 1s linear infinite; }
+@keyframes rc-beat { 0%, 100% { background: #e0222f; } 60% { background: #8c121c; } }
+.rc-split { display: flex; align-items: baseline; gap: 12px; padding: 4px 14px 5px; background: var(--plate); font-size: 21px; font-weight: 750; line-height: 1.15; white-space: nowrap; animation: rc-split 0.25s cubic-bezier(0.2, 1.4, 0.4, 1) both; }
+.rc-split span { font-size: 15px; font-weight: 600; }
+.rc-split i, .rc-split em { font-style: normal; }
+.rc-split em { color: var(--good); font-size: 25px; font-weight: 800; }
+.rc-split small { margin-left: 6px; font-size: 14px; font-weight: 600; }
+@keyframes rc-split { from { transform: scale(1.25); opacity: 0; } }
+.rc-hud .is-early, .rc-result .is-early { color: var(--good); }
+.rc-hud .is-late, .rc-result .is-late { color: #ff9a86; }
+.rc-splits { position: absolute; top: 24px; left: clamp(14px, 2vw, 30px); display: grid; gap: 2px; width: 206px; }
+.rc-splits li { display: grid; grid-template-columns: 50px 1fr 62px; padding: 4px 10px 4px 9px; background: var(--plate); font-size: 15px; font-weight: 600; line-height: 1.2; }
+.rc-splits li.is-open { opacity: 0.55; }
+.rc-splits li.is-next { box-shadow: inset 4px 0 0 var(--beam); }
+.rc-splits i { font-style: normal; }
+.rc-splits b { font-weight: 750; text-align: right; }
 .rc-way { position: relative; width: 100%; height: 8px; background: rgba(14, 7, 12, 0.66); box-shadow: 0 0 0 2px rgba(14, 7, 12, 0.66); }
 .rc-way > i { position: absolute; inset: 0; background: var(--beam); opacity: 0.55; transform-origin: left; }
 .rc-way > em { position: absolute; top: -4px; width: 3px; height: 16px; margin-left: -1.5px; background: var(--bone); }
@@ -78,8 +97,10 @@
   text-shadow: 6px 6px 0 var(--ink);
   animation: rc-drop 0.28s cubic-bezier(0.2, 1.4, 0.4, 1) both;
 }
-.rc-count.is-go { color: var(--good); }
+/* No fade here: with one, the browser prepares a new drawing tool in the very moment the race starts. */
+.rc-count.is-go { color: var(--good); animation-name: rc-land; }
 .rc-finish { z-index: 23; top: 26%; padding: 0 20px; font-size: clamp(44px, 13vh, 118px); pointer-events: none; }
+@keyframes rc-land { from { transform: scale(1.7); } }
 @keyframes rc-drop { from { transform: scale(1.7); opacity: 0; } }
 
 .rc-hint, .rc-caught { position: absolute; top: 31%; left: 50%; transform: translateX(-50%); }
@@ -138,7 +159,7 @@
 .rc-cols { display: grid; grid-template-columns: 1.75fr 1fr; gap: 24px; margin-top: 14px; }
 .rc-tiers { display: grid; gap: 12px; align-content: start; }
 .rc-lobby h3 { font-size: 16px; font-weight: 750; line-height: 1.2; }
-.rc-tiers section > div { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-top: 5px; }
+.rc-tiers section > div { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-top: 5px; }
 .rc-tile {
   position: relative;
   display: grid;
@@ -153,6 +174,7 @@
 .rc-tile b { font-size: 16px; font-weight: 750; line-height: 1.1; text-wrap: balance; }
 .rc-tile small { font-size: 13px; line-height: 1.2; color: #ffd9b8; }
 .rc-tile svg { position: absolute; right: 8px; bottom: 7px; }
+@media (max-width: 1100px) { .rc-tile { padding-inline: 8px; } .rc-tile small { font-size: 12px; } .rc-tile svg { right: 5px; width: 18px; height: 18px; } }
 .rc-tile:hover { background: rgba(18, 7, 12, 0.95); }
 .rc-tile[aria-pressed="true"] { background: var(--beam); color: var(--ink); }
 .rc-tile[aria-pressed="true"] small { color: #4a2a08; }
@@ -185,7 +207,8 @@
 .rc-choice { display: grid; grid-template-columns: 62px 1fr; align-items: center; }
 .story-overlay .rc-choice p { font-size: 15px; font-weight: 600; color: var(--bone); }
 .rc-choice div { display: flex; gap: 3px; }
-.rc-choice button { flex: 1; min-width: 0; height: 46px; padding: 0 8px; background: rgba(18, 7, 12, 0.6); color: var(--bone); font-size: 15.5px; font-weight: 700; line-height: 1.1; cursor: pointer; }
+.rc-choice button { flex: 1 1 auto; min-width: 0; height: 46px; padding: 0 7px; background: rgba(18, 7, 12, 0.6); color: var(--bone); font-size: 15.5px; font-weight: 700; line-height: 1.1; cursor: pointer; }
+.rc-choice:not(.is-roads) button { white-space: nowrap; }
 .rc-choice button:hover { background: rgba(18, 7, 12, 0.95); }
 .rc-choice button[aria-pressed="true"] { background: var(--beam); color: var(--ink); }
 .rc-choice.is-roads { align-items: start; }
@@ -218,6 +241,7 @@
 .rc-rep b { display: block; font-size: 36px; font-weight: 800; line-height: 1; color: var(--beam); }
 .rc-result { display: grid; grid-template-columns: 1.5fr 1fr; gap: 26px; margin-top: 16px; font-size: 16px; line-height: 1.2; }
 .rc-result.is-alone { grid-template-columns: 1fr; }
+.rc-result.is-timed { grid-template-columns: 1.15fr 1fr; }
 .rc-result table { width: 100%; align-self: start; border-collapse: collapse; }
 .rc-result td, .rc-result th { padding: 6px 8px; font-weight: 500; text-align: left; white-space: nowrap; }
 .rc-result tbody tr { background: rgba(18, 7, 12, 0.5); border-bottom: 2px solid #3a0d18; }
@@ -241,7 +265,12 @@
 .is-touch .rc-place sup { font-size: 18px; }
 .is-touch .rc-place small { margin-left: -12px; font-size: 15px; }
 .is-touch .rc-top { top: 5px; gap: 5px; width: min(300px, 36vw); }
-.is-touch .rc-time { min-width: 100px; font-size: 20px; }
+.is-touch .rc-time { min-width: 112px; padding: 4px 18px 5px; font-size: 25px; }
+.is-touch .rc-time.is-rush { min-width: 150px; gap: 9px; font-size: 30px; }
+.is-touch .rc-time small { min-width: 42px; font-size: 14px; }
+.is-touch .rc-split { gap: 8px; padding: 2px 10px 3px; font-size: 16px; }
+.is-touch .rc-split span, .is-touch .rc-split small { font-size: 12.5px; }
+.is-touch .rc-split em { font-size: 19px; }
 .is-touch .rc-way { height: 6px; }
 .is-touch .rc-top .rc-goal { font-size: 13px; }
 .is-touch .rc-hint { font-size: 17px; }
@@ -271,10 +300,10 @@
   .rc-tiers { gap: 5px; }
   .rc-tiers h3 { font-size: 13px; }
   .rc-tiers section > div { gap: 4px; margin-top: 2px; }
-  .rc-tile { height: clamp(44px, calc((100vh - 212px) / 3), 74px); padding: 5px 7px; }
+  .rc-tile { height: clamp(44px, calc((100vh - 212px) / 3), 74px); padding: 5px 6px; }
   .rc-tile b { padding-right: 2px; font-size: 13.5px; line-height: 1.05; }
   .rc-tile small { font-size: 11.5px; }
-  .rc-tile svg { right: 5px; bottom: 5px; width: 17px; height: 17px; }
+  .rc-tile svg { right: 3px; bottom: 4px; width: 15px; height: 15px; }
   .rc-card { padding: 7px 11px 8px; }
   .rc-card h3 { font-size: 19px; }
   .story-overlay .rc-card p { font-size: 13.5px; line-height: 1.2; }
@@ -321,6 +350,22 @@
   .rc-choice button, .story-overlay .rc-lobby .btn { height: 36px; }
 }
 
+/* The smallest phones, held sideways. */
+@media (max-width: 740px) and (orientation: landscape) {
+  .rc-cols { grid-template-columns: minmax(0, 1fr) 176px; gap: 10px; }
+  .rc-tile small { display: none; }
+  .rc-tile b { font-size: 13px; }
+  .rc-card { padding: 6px 9px 7px; }
+  .rc-card dl { font-size: 13px; }
+  .rc-card dl div { grid-template-columns: 54px 1fr; }
+  .rc-choice { grid-template-columns: 46px minmax(0, 1fr); }
+  .rc-choice button { padding: 0 4px; font-size: 13px; }
+  .rc-choice.is-roads button { font-size: 12.5px; line-height: 1; }
+  .rc-lobby footer { grid-template-columns: minmax(0, 1fr) 222px 176px; gap: 10px; }
+  .story-overlay .rc-bike { gap: 4px; font-size: 13.5px; white-space: nowrap; }
+  .rc-bike img { width: 56px; height: 56px; margin: -12px 0; }
+}
+
 @media (max-width: 700px) and (orientation: portrait) {
   .rc-lobby header { flex-wrap: wrap; gap: 10px; }
   .rc-cols { grid-template-columns: 1fr; gap: 14px; }
@@ -337,5 +382,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .rc-load i::after { animation-duration: 4s; }
-  .rc-count, .rc-finish, .comic-pop.rc-pop.is-result { animation: none; }
+  .rc-count, .rc-finish, .rc-split, .rc-time.is-low, .comic-pop.rc-pop.is-result { animation: none; }
 }

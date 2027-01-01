@@ -5,7 +5,8 @@
 import * as THREE from "three";
 import type { Sfx, SfxName } from "../game/audio";
 import { SHIP_JETS } from "../game/vector";
-import { enter, loadCareer, metres, RACERS, saveCareer, trackOf, type Medal, type Placed, type Race as Plan, type Racer, type RaceHud, type RaceResult, type Skill, type Track } from "../race/career";
+import { enter, loadCareer, metres, RACERS, saveCareer, trackOf, type Medal, type Placed, type Race as Plan, type Racer, type RaceHud, type RaceResult, type Skill, type Split, type Track } from "../race/career";
+import { CLOCK } from "../race/clock";
 import type { Banner } from "./course";
 import { stand } from "./cycle";
 import { detail } from "./detail";
@@ -30,6 +31,14 @@ const EASE = [-0.055, 0, 0.045] as const;
 export const ASSIST = [1, 0.75, 0.5] as const;
 /** Shares of the bike's own speed a time trial, or a flight from the police, has to be ridden at for each medal. */
 const TIMES = { clock: [0.98, 0.9, 0.8], run: [0.95, 0.84, 0] } as const;
+/** Checkpoint race: seconds on top of the first stretch, and the share of all the time given that is enough for each medal. */
+const SPARE = 5;
+const RUSH = [0.86, 0.93, 1] as const;
+/** Metres between two checkpoints, about, and seconds a split is shown. */
+const STRETCH = 1000;
+const FRESH = 3;
+/** Seconds lost by getting away from the line: a steady ride is behind by as much at every checkpoint. */
+const GETAWAY = 2.5;
 const COLORS = ["#ff6a4a", "#5ab4ff", "#8dffa6", "#ffd76a", "#e3b8ff"];
 
 /** What the game does for a race. */
@@ -86,6 +95,8 @@ interface Rival {
   time: number | null;
   out: boolean;
   gate: number;
+  /** When it came past each checkpoint. */
+  splits: number[];
 }
 
 const _q = new THREE.Quaternion();
@@ -113,6 +124,16 @@ export class Race {
   public caught = 0;
   private gates: number[] = [];
   private passed = 0;
+  /** The player at the checkpoints, the best ride so far, and how long ago the last one was. */
+  private splits: Split[] = [];
+  private readonly old: readonly number[];
+  private readonly record: number;
+  private to = "";
+  private splitT = 99;
+  /** Checkpoint race: seconds left, what the last one gave, and all there is to get. */
+  private left = 0;
+  private more = 0;
+  private readonly purse: number;
   private style = 0;
   private near = 0;
   private jump = 0;
@@ -136,7 +157,13 @@ export class Race {
     const { tour } = host;
     const many = detail.phone ? Math.min(3, plan.rivals.length) : plan.rivals.length;
     const field = plan.rivals.slice(0, many).map((id) => RACERS[id]);
-    if (plan.kind === "knockout") this.gates = field.map((_, i) => (i + 1) / field.length);
+    const stretches = plan.kind === "knockout" ? field.length : clamp(Math.round(this.length / STRETCH), 3, 7);
+    this.gates = Array.from({ length: stretches }, (_, i) => (i + 1) / stretches);
+    const saved = loadCareer();
+    this.record = saved.best[plan.id] ?? 0;
+    this.old = this.record && saved.splits[plan.id]?.length === stretches ? saved.splits[plan.id] : [];
+    this.left = this.stretch + SPARE;
+    this.purse = this.stretch * stretches + SPARE;
     // The player starts from the last row, and everybody has somebody to overtake.
     const spot = (i: number): [z: number, u: number] => [this.track.from - this.way * (6 + Math.floor(i / 2) * 8 + (i % 2) * 3), -this.way * LANES[i % 2 ? 2 : 1]];
     field.forEach((who, i) => this.rivals.push(this.make(who, ...spot(i), i)));
@@ -148,12 +175,24 @@ export class Race {
     const last: Banner = plan.kind === "run" ? "garage" : "finish";
     tour.course.lay(this.track.road, this.way, this.track.from, this.track.to, [
       [this.track.from, "start"],
-      ...this.gates.slice(0, -1).map((g) => [this.track.from + this.way * g * this.length, "gate"] as const),
+      ...this.gates.slice(0, -1).map((g) => [this.track.from + this.way * g * this.length, plan.kind === "knockout" ? "gate" : "check"] as const),
       [this.track.to, last],
     ]);
     this.policeT = plan.kind === "run" ? 1.5 : 11;
     this.pose(0);
     this.ranks();
+    this.tick();
+  }
+
+  /** Checkpoint race: the seconds every stretch is worth. */
+  private get stretch(): number {
+    return (this.length / this.gates.length) / (this.knots.full * (this.plan.pace + EASE[this.skill]));
+  }
+
+  /** What the clock on the screen reads, for every picture. */
+  private tick(): void {
+    CLOCK.time = this.time;
+    CLOCK.left = this.plan.kind === "rush" ? Math.max(0, this.left) : null;
   }
 
   private make(who: Racer, z: number, u: number, i: number): Rival {
@@ -165,7 +204,7 @@ export class Race {
     extras.scale.setScalar(1);
     return {
       who, craft, vessel: vesselOf(SHIP_JETS[who.bike].id)!, color: COLORS[i % COLORS.length], z, u, v: 0, du: 0, shove: 0, lane: u, laneT: 0, y: ROAD_Y, vy: 0, yaw: 0, roll: 0, pitch: 0, pos: new V3(), vel: new V3(),
-      front: 0, rear: 0, brake: 0, form: 1.02 - i * 0.012, boost: 0, boostT: rand(5, 12), shaken: 0, down: 0, lie: 0, behind: false, time: null, out: false, gate: 0,
+      front: 0, rear: 0, brake: 0, form: 1.02 - i * 0.012, boost: 0, boostT: rand(5, 12), shaken: 0, down: 0, lie: 0, behind: false, time: null, out: false, gate: 0, splits: [],
     };
   }
 
@@ -225,6 +264,8 @@ export class Race {
     }
     if (this.stage === "go") {
       this.time += dt;
+      this.splitT += dt;
+      this.count(dt);
       this.follow(dt, alive);
     }
     if (this.stage === "over") this.view += (0.5 * Math.sin(this.t * 0.16) - this.view) * Math.min(1, dt * 0.8);
@@ -233,8 +274,10 @@ export class Race {
     if (this.stage === "go") {
       this.ranks();
       this.police(dt, alive);
+      this.pass(dt);
       this.judge();
     }
+    this.tick();
     // Patrol cars that are out of it do not hold anybody.
     if (this.stage === "over") tour.heat = Math.max(0, tour.heat - dt * 0.5);
   }
@@ -257,6 +300,53 @@ export class Race {
     }
   }
 
+  /** Checkpoint race: the time that is left runs out, and is heard doing so. */
+  private count(dt: number): void {
+    if (this.plan.kind !== "rush") return;
+    const before = Math.ceil(this.left);
+    this.left -= dt;
+    const now = Math.ceil(this.left);
+    if (now !== before && now >= 1 && now <= 6) this.host.sfx.play("beep", now <= 3 ? 1.5 : 1.2);
+  }
+
+  /** Has somebody come past a checkpoint? */
+  private pass(dt: number): void {
+    const many = this.gates.length;
+    const line = (i: number): number => this.gates[i] * this.length;
+    /** The moment itself, between the last picture and this one. */
+    const when = (far: number, i: number, v: number): number => this.time - clamp((far - line(i)) / Math.max(v, 1), 0, dt);
+    for (const r of this.rivals) while (!r.out && r.splits.length < many && this.far(r.z) >= line(r.splits.length)) r.splits.push(when(this.far(r.z), r.splits.length, r.v));
+    const i = this.splits.length;
+    if (i >= many || this.done < line(i)) return;
+    const time = when(this.done, i, this.host.tour.bike.speed);
+    const [gap, to] = this.compare(i, time);
+    this.splits.push({ time, gap });
+    this.to = to;
+    if (i === many - 1) return;
+    this.splitT = 0;
+    this.more = 0;
+    if (this.plan.kind === "rush") {
+      this.more = this.stretch;
+      this.left += this.stretch;
+    }
+    if (this.plan.kind !== "knockout") this.host.sfx.play("gate", gap !== null && gap > 0 ? 0.9 : 1.15);
+  }
+
+  /** Against others it is the best of them that counts; alone it is the best ride so far, and before there is one, gold. */
+  private compare(i: number, time: number): [gap: number | null, to: string] {
+    const on = this.rivals.filter((r) => !r.out);
+    if (on.length) {
+      const lead = on.filter((r) => r.splits.length > i).sort((p, q) => p.splits[i] - q.splits[i])[0];
+      if (lead) return [time - lead.splits[i], lead.who.name];
+      // Nobody has been here yet: how long the next one will still need.
+      const next = on.reduce((p, q) => (this.far(q.z) > this.far(p.z) ? q : p));
+      return [-(this.done - this.far(next.z)) / Math.max(next.v, 15), next.who.name];
+    }
+    if (this.old.length) return [time - this.old[i], "your best"];
+    const gold = this.limit(1);
+    return gold ? [time - (GETAWAY + (gold - GETAWAY) * this.gates[i]), "gold"] : [null, ""];
+  }
+
   /** What the player does, and what it is worth. */
   private follow(dt: number, alive: boolean): void {
     const { tour } = this.host;
@@ -266,7 +356,10 @@ export class Race {
     const at = roadPlace(b.pos.x, b.pos.z);
     const back = Math.cos(b.yaw) * this.way > 0.25 && b.speed > 4;
     this.lost = alive && back ? this.lost + dt : 0;
-    this.away = alive && (Math.abs(at.u) > 60 || at.k !== this.track.road) ? this.away + dt : 0;
+    // Far away is lost at once. Beside the road there is a little longer to ride back, or to get out of a ditch.
+    const wide = Math.abs(at.u);
+    const off = wide > 60 || at.k !== this.track.road ? 1 : wide > 26 ? 0.5 : wide > 17 && b.speed < 6 ? 0.8 : 0;
+    this.away = alive && off ? this.away + dt * off : 0;
     if (this.lost > 1.2) this.say("WRONG WAY");
     else if (this.away > 1) this.say("BACK TO THE ROAD");
     // Close behind somebody the air is thin.
@@ -615,6 +708,7 @@ export class Race {
       return;
     }
     if (this.done >= this.length) return this.finish("");
+    if (kind === "rush" && this.left <= 0) return this.finish("time");
     if (kind === "clock" && this.time > this.limit(3) + 20) return this.finish("time");
     const first = Math.min(...this.rivals.map((r) => r.time ?? Infinity));
     if (this.time > first + 45) this.finish("time");
@@ -622,6 +716,7 @@ export class Race {
 
   /** The time for a medal. */
   private limit(m: Medal): number {
+    if (this.plan.kind === "rush") return this.purse * RUSH[m - 1];
     const share = TIMES[this.plan.kind === "run" ? "run" : "clock"][m - 1];
     return share ? this.length / (this.knots.full * (share + EASE[this.skill])) : 0;
   }
@@ -635,8 +730,8 @@ export class Race {
     const won = why === "";
     const place = why === "out" ? 1 + this.rivals.filter((r) => !r.out).length : this.place;
     let medal: Medal | 0 = 0;
-    if (kind === "clock" || kind === "run") {
-      if (won) medal = time <= this.limit(1) ? 1 : time <= this.limit(2) ? 2 : kind === "run" || time <= this.limit(3) ? 3 : 0;
+    if (kind === "clock" || kind === "run" || kind === "rush") {
+      if (won) medal = time <= this.limit(1) ? 1 : time <= this.limit(2) ? 2 : kind !== "clock" || time <= this.limit(3) ? 3 : 0;
     } else if (kind === "duel") medal = won && place === 1 ? 1 : 0;
     else if (why !== "time" && place <= 3) medal = place as Medal;
     // A short field has no third prize for the last one.
@@ -652,10 +747,10 @@ export class Race {
       list.sort((p, q) => order.indexOf(p.name) - order.indexOf(q.name));
       for (const p of list) if (!p.me) p.time = null;
     }
-    const saved = enter(loadCareer(), plan, medal, time, this.style);
+    const saved = enter(loadCareer(), plan, medal, time, this.style, this.splits.map((s) => s.time));
     saveCareer(saved.saved);
     this.result = {
-      won: medal > 0, medal, place, of: this.rivals.length + 1, time, why, list, style: this.style, near: this.near, jump: Math.round(this.jump), top: Math.round(this.top * 3.6), downs: this.downs,
+      won: medal > 0, medal, place, of: this.rivals.length + 1, time, splits: this.splits, to: this.to, left: Math.max(0, this.left), why, list, style: this.style, near: this.near, jump: Math.round(this.jump), top: Math.round(this.top * 3.6), downs: this.downs,
       rep: saved.rep, record: saved.record, opens: saved.opens?.name ?? null,
     };
     this.stage = "over";
@@ -671,11 +766,11 @@ export class Race {
     const all = [{ name: "You", me: true, d: this.done, time: null as number | null, out: this.cut }, ...this.rivals.map((r) => ({ name: r.who.name, me: false, d: this.far(r.z), time: r.time, out: r.out }))];
     all.sort((p, q) => Number(p.out) - Number(q.out) || (p.time ?? 1e6) - (q.time ?? 1e6) || q.d - p.d);
     const { kind } = this.plan;
-    const timed = kind === "clock" || kind === "run";
+    const timed = kind === "clock" || kind === "run" || kind === "rush";
     let medal: Medal | 0 = 0;
     let limit = 0;
     if (timed) for (const m of [1, 2, 3] as const) if (!medal && this.limit(m) > this.time) [medal, limit] = [m, this.limit(m)];
-    if (kind === "run" && !medal) medal = 3;
+    if (kind !== "clock" && timed && !medal) medal = 3;
     const on = all.filter((p) => !p.out).length;
     const left = this.stage === "count" ? Math.ceil(SHOW + COUNT - this.t) : this.stage === "load" ? 9 : 0;
     return {
@@ -683,7 +778,8 @@ export class Race {
       place: this.place, of: on, time: Math.round(this.time * 10) / 10, medal, limit: Math.max(0, Math.round((limit - this.time) * 10) / 10),
       along: all.filter((p) => !p.out).sort((p, q) => Number(q.me) - Number(p.me)).map((p) => Math.round(clamp(p.d / this.length, 0, 1) * 400) / 400),
       order: all.map((p) => ({ name: p.name, me: p.me, out: p.out, gap: Math.round((p.d - this.done) / 5) * 5 })),
-      gates: this.gates.slice(0, -1), focus: Math.round(this.focus * 25) / 25, focused: this.focused,
+      gates: this.gates.slice(0, -1), left: kind === "rush" ? Math.max(0, Math.round(this.left * 10) / 10) : null, more: this.more, splits: this.splits, to: this.to, fresh: this.stage === "go" && this.splitT < FRESH, best: this.record,
+      focus: Math.round(this.focus * 25) / 25, focused: this.focused,
       nitro: 0, burning: false, jump: false, heat: Math.ceil(this.host.tour.heat - 0.02), caught: Math.round(this.caught * 25) / 25, hint: this.stage === "go" ? this.hint : "", result: this.result ?? undefined,
     };
   }

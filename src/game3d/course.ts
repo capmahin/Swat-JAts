@@ -10,12 +10,13 @@ import { DECK, ROAD_Y, roadBend, roadPoint, roadSlope, tint } from "./roads";
 import { groundHeight } from "./terrain";
 
 /** One line of the picture: what stands on an arch. */
-export type Banner = "start" | "finish" | "gate" | "garage";
-const ROWS = ["start", "finish", "gate", "garage", "checks", "arrow"] as const;
+export type Banner = "start" | "finish" | "gate" | "check" | "garage";
+const ROWS = ["start", "finish", "gate", "check", "garage", "checks", "arrow"] as const;
 const WORDS: Record<Banner, [text: string, paper: string, ink: string]> = {
   start: ["START", "#12070c", "#fff6ea"],
   finish: ["FINISH", "#ffd52e", "#12070c"],
   gate: ["GATE", "#c8141b", "#fff6ea"],
+  check: ["CHECKPOINT", "#0c62c4", "#ffffff"],
   garage: ["GARAGE", "#18c98a", "#06140d"],
 };
 const [WIDE, TALL] = [1024, 128];
@@ -132,7 +133,7 @@ export class Course {
         const k = face * 0.66;
         cloth.push(sheet([[-1, HIGH - 1.95], [1, HIGH - 1.95], [-1, HIGH - 0.2], [1, HIGH - 0.2]].map(([x, y]) => at(z + way * k, x * (HALF - 0.4) * -face, y)), what));
       }
-      if (what !== "gate") cloth.push(sheet([[-1, -1.3], [1, -1.3], [-1, 1.3], [1, 1.3]].map(([x, d]) => at(z + way * d, x * (DECK - 1.6), 0.045)), "checks"));
+      if (what !== "gate" && what !== "check") cloth.push(sheet([[-1, -1.3], [1, -1.3], [-1, 1.3], [1, 1.3]].map(([x, d]) => at(z + way * d, x * (DECK - 1.6), 0.045)), "checks"));
     }
     // The sharpest point of every bend that is worth a warning.
     const len = Math.abs(to - from);

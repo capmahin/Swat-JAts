@@ -20,7 +20,7 @@ import {
   UpgradesOverlay,
   WeaponButtons,
 } from "./components/ui";
-import { BattleList, BattleLoading, BattleLobby, BattleLost, BattleOver, BattlePause, BattleShop, BattleStatus, usualJet, type BattleChoice } from "./components/battle";
+import { BattleList, BattleLoading, BattleLobby, BattleLost, BattleOver, BattlePause, BattleStatus, usualJet, type BattleChoice } from "./components/battle";
 import { raceAfter, RaceLoading, RaceLobby, RaceOver, RacePause, RaceStatus } from "./components/race";
 import { CockpitPanels } from "./components/cockpit";
 import { useFriends } from "./components/friends";
@@ -173,7 +173,7 @@ export default function App() {
   const all = SHIP_JETS.flatMap((_, i) => (craftKind(i) === "jet" ? [i] : []));
   const startBattle = (c: BattleChoice) => {
     setBattleOpen(false);
-    actions.battleStart({ size: c.size, side: c.side, name: "You", jet: c.jet, phone: touch, skill: c.skill, jets: touch ? [c.jet, all.find((i) => i !== c.jet) ?? c.jet] : all });
+    actions.battleStart({ size: c.size, minutes: c.minutes, side: 0, name: "You", jet: c.jet, phone: touch, skill: c.skill, jets: touch ? [c.jet, all.find((i) => i !== c.jet) ?? c.jet] : all });
     if (touch) goWide();
   };
 
@@ -191,7 +191,8 @@ export default function App() {
         // From the result of the last match straight into the next one.
         if (now.current.phase !== "menu") actions.toMenu();
         const me = go.cast[go.me];
-        actions.battleStart({ size: go.cast.length / 2, side: me.side, name: me.name, jet: me.jet, phone: touch, skill: 0, jets: all, cast: go.cast, sky: go.sky, line });
+        const team = (side: number): number => go.cast.filter((a) => a.side === side).length;
+        actions.battleStart({ size: [team(0), team(1)], minutes: go.minutes, side: me.side, name: me.name, jet: me.jet, phone: touch, skill: 0, jets: all, cast: go.cast, sky: go.sky, line });
       };
       due.current = begin;
       begin();
@@ -349,15 +350,13 @@ export default function App() {
         {phase === "playing" && !race && hud.hull <= 1 && battle?.alive !== false ? <div className="danger-vignette" aria-hidden="true" /> : null}
         {phase === "playing" && !hud.hasFired && !hud.pit && !battle && !race ? <InputHint pad={pad} kind={kind} /> : null}
         {phase === "playing" && hud.pit && !battle ? <CockpitPanels hud={hud} actions={actions} pad={pad} /> : null}
-        {/* In a battle they are there from the start, out of sight while the shop is open: building them as the fight begins would stop the picture. */}
-        {pad && battle?.stage !== "over" ? <div className={battle?.stage === "buy" ? "is-away" : "contents"}><TouchPad hud={hud} actions={actions} kind={kind} /></div> : null}
+        {pad && battle?.stage !== "over" ? <TouchPad hud={hud} actions={actions} kind={kind} /> : null}
         {phase === "playing" && battle && battle.stage !== "over" ? (
           <>
             <BattleStatus b={battle} touch={touch} onList={actions.battleList} />
             <Radar hud={hud} />
-            {battle.alive && hud.rack ? <div className={touch && battle.stage === "buy" ? "is-away" : "contents"}><MissileMenu rack={hud.rack} count={battle.rack} onPick={actions.pickMissile} onFire={pad ? undefined : actions.fireMissile} /></div> : null}
+            {battle.alive && hud.rack ? <MissileMenu rack={hud.rack} count={battle.rack} onPick={actions.pickMissile} onFire={pad ? undefined : actions.fireMissile} /> : null}
             {battle.alive && !pad ? <ThrottleButtons onThrottle={actions.throttle} /> : null}
-            <BattleShop b={battle} touch={touch} onBuy={actions.battleBuy} onUndo={actions.battleUndo} onReady={actions.battleReady} />
             {battle.listed ? <BattleList b={battle} touch={touch} onClose={() => actions.battleList(false)} /> : null}
           </>
         ) : null}
@@ -391,7 +390,7 @@ export default function App() {
             onBattle={BATTLES ? () => setBattleOpen(true) : undefined}
           />
         ) : null}
-        {battleOpen && phase === "menu" ? <BattleLobby jet={ship.jet} touch={touch} pictures={pictures} friends={friends} withFriends={inRoom || Boolean(friends?.note) || Boolean(friends?.calling)} onStart={startBattle} onClose={() => { if (friends?.calling) friends.leave(); setBattleOpen(false); }} /> : null}
+        {battleOpen && phase === "menu" ? <BattleLobby jet={ship.jet} pictures={pictures} friends={friends} withFriends={inRoom || Boolean(friends?.note) || Boolean(friends?.calling)} onStart={startBattle} onClose={() => { if (friends?.calling) friends.leave(); setBattleOpen(false); }} /> : null}
         {races && phase === "menu" ? (
           <RaceLobby bike={ship.jet} picture={pictures[ship.jet]} touch={touch} onClose={() => setRaces(false)} onStart={(plan, skill) => {
             actions.raceStart(plan, skill);

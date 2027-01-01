@@ -1,22 +1,23 @@
 /**
- * Team Battle as the player sees it: the other jets, the two rings of light, the bomb, bullets and missiles, and
- * what is painted over the picture. What counts is worked out by the room (src/battle), which knows nothing of pictures.
+ * Team Battle as the player sees it: the other jets, the zone, the crates, bullets and missiles, and what is
+ * painted over the picture. What counts is worked out by the room (src/battle), which knows nothing of pictures.
  */
 import * as THREE from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { board, report, type BattleHud, type Line } from "../battle/board";
-import { CENTRE, EDGE, RINGS, type Land } from "../battle/place";
+import { board, findName, report, type BattleHud, type Line } from "../battle/board";
+import { CENTRE, EDGE, type Land } from "../battle/place";
 import { Away } from "../battle/away";
 import type { Line as Net } from "../battle/line";
-import { Room, type Settings, type Stage3D } from "../battle/room";
-import { type News, type Point, type Role, type Side } from "../battle/rules";
+import { Room, SWEEP, type Settings, type Stage3D } from "../battle/room";
+import { FINDS, jetsFor, type News, type Point, type Role, type Side } from "../battle/rules";
 import { GUN_LIFE, meet, MUZZLE, type Rocket } from "../battle/shots";
 import type { Wing } from "../battle/wings";
 import type { Sfx, SfxName } from "../game/audio";
 import { RACK } from "../game/rack";
 import { SHIP_COLORS } from "../game/vector";
+import { Arena3D } from "./arena";
 import { detail } from "./detail";
 import { PUFF, type Particles, type Tracers } from "./effects";
+import type { Falls } from "./falls";
 import type { Craft, Hangar } from "./models";
 import type { Beads } from "./rockets";
 
@@ -35,8 +36,11 @@ export interface Host {
   rockets: THREE.InstancedMesh;
   carriers: THREE.InstancedMesh;
   beads: Beads;
-  /** The player's jet, where the camera is. */
+  /** The player's jet, where the camera is, and its picture. */
   pos: V3;
+  own(): THREE.Object3D;
+  /** Jets on their way down. */
+  falls: Falls;
   flames(c: Craft, power: number): void;
   boom(at: V3, size: number, color: string, drift?: V3): void;
   bolt(from: V3, to: V3, width: number, life: number): void;
@@ -47,7 +51,7 @@ export interface Host {
   flash(k: number): void;
   float(text: string, color: string, size: number): void;
   banner(title: string, sub: string, color: string, life: number): void;
-  /** The player's place has changed at once: for a new round, or to watch somebody else. */
+  /** The player's place has changed at once: for a new jet, or to watch somebody else. */
   cut(far: boolean): void;
   /** The player's jet gets this paint. */
   wear(paint: number): void;
@@ -76,86 +80,13 @@ export const TEAM: Record<Role, { name: string; color: string; paint: number }> 
   frost: { name: "Frost", color: "#7cc8ff", paint: SHIP_COLORS.findIndex((c) => c.id === "frost") },
 };
 
-const REASON = {
-  blast: ["The bomb has exploded", "The bomb has exploded"],
-  stopped: ["The bomb was stopped", "The bomb was stopped"],
-  time: ["Time is up", "Time is up"],
-  down: ["All enemies are down", "Your whole team is down"],
-} as const;
-const GOLD = new THREE.Color("#ffb43a");
-const RED = new THREE.Color("#ff2a1a");
 /** The parts of a jet that nobody can make out from afar, and those that are still seen from very far. */
 const SMALL = new Set(["trim", "lip", "pilot", "marks", "glass", "metal"]);
 const FAR = new Set(["", "hull", "stripe", "edge"]);
-/** Seconds the picture stays dark when everybody is put back to the start. */
+/** Seconds the picture stays dark when the player is put somewhere else. */
 const DARK = 0.45;
-
-/** One target: three thin hoops of light that turn round each other, and a beam that shows it from afar. */
-class Halo {
-  public readonly root = new THREE.Group();
-  private readonly hoops: THREE.Mesh[] = [];
-  private readonly light: THREE.MeshBasicMaterial;
-  private readonly beam: THREE.MeshBasicMaterial;
-  private glow = 1;
-
-  constructor(at: Point) {
-    const soft = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false } as const;
-    this.light = new THREE.MeshBasicMaterial(soft);
-    this.beam = new THREE.MeshBasicMaterial({ ...soft, side: THREE.DoubleSide });
-    for (const [r, tube] of [[150, 2.3], [141, 1.2], [132, 1.2]] as const) {
-      const m = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 6, detail.phone ? 72 : 120), this.light);
-      this.hoops.push(m);
-      this.root.add(m);
-    }
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.5, 1500, 10, 1, true).translate(0, 900, 0), this.beam);
-    this.root.add(pole);
-    for (const o of this.root.children) o.castShadow = o.receiveShadow = false;
-    this.root.position.set(at.x, at.y, at.z);
-  }
-
-  /** `heat` 0 is a free target, 1 one with the bomb in it, `busy` somebody at work, `beat` the flash of the bomb. */
-  public update(time: number, dt: number, heat: number, busy: boolean, beat: number): void {
-    this.hoops[0].rotation.set(Math.PI / 2 + Math.sin(time * 0.3) * 0.08, 0, 0);
-    this.hoops[1].rotation.set(time * 0.5, time * 0.23, 0);
-    this.hoops[2].rotation.set(-time * 0.37, 0.8 + time * 0.31, 0);
-    this.glow += ((busy ? 3.4 : 1.7 + heat * 0.6) + beat * 3 - this.glow) * Math.min(1, dt * 9);
-    this.light.color.copy(GOLD).lerp(RED, heat).multiplyScalar(this.glow);
-    this.beam.color.copy(GOLD).lerp(RED, heat).multiplyScalar(0.12 + this.glow * 0.07);
-  }
-
-  public dispose(): void {
-    this.root.removeFromParent();
-    for (const m of this.root.children) (m as THREE.Mesh).geometry.dispose();
-    this.light.dispose();
-    this.beam.dispose();
-  }
-}
-
-/** The bomb: a dark drum in a yellow cage with a lamp at each end. */
-function buildBomb(): { root: THREE.Group; lamp: THREE.MeshStandardMaterial; dispose: () => void } {
-  const root = new THREE.Group();
-  const steel = new THREE.MeshStandardMaterial({ color: "#23262c", roughness: 0.4, metalness: 0.8 });
-  const cage = new THREE.MeshStandardMaterial({ color: "#f0b41c", roughness: 0.5, metalness: 0.3 });
-  const lamp = new THREE.MeshStandardMaterial({ color: "#ff2a1a", emissive: "#ff2a1a", emissiveIntensity: 1 });
-  const parts = new Map<THREE.Material, THREE.BufferGeometry[]>([[steel, []], [cage, []], [lamp, []]]);
-  const add = (g: THREE.BufferGeometry, m: THREE.Material): void => void parts.get(m)!.push(g);
-  add(new THREE.CylinderGeometry(1.5, 1.5, 4.4, 20).rotateX(Math.PI / 2), steel);
-  for (const z of [-1.7, 0, 1.7]) add(new THREE.TorusGeometry(1.62, 0.17, 8, 24).translate(0, 0, z), cage);
-  for (let i = 0; i < 4; i += 1) add(new THREE.BoxGeometry(0.3, 0.3, 4.2).translate(Math.cos((i * Math.PI) / 2) * 1.62, Math.sin((i * Math.PI) / 2) * 1.62, 0), cage);
-  for (const z of [-2.3, 2.3]) add(new THREE.SphereGeometry(0.75, 14, 10).translate(0, 0, z), lamp);
-  for (const [m, list] of parts) {
-    root.add(new THREE.Mesh(mergeGeometries(list), m));
-    for (const g of list) g.dispose();
-  }
-  return {
-    root, lamp,
-    dispose: () => {
-      root.removeFromParent();
-      for (const o of root.children) (o as THREE.Mesh).geometry.dispose();
-      for (const m of [steel, cage, lamp]) m.dispose();
-    },
-  };
-}
+/** Seconds a jet may fall: the next one is there after five. */
+const FALL = 3.2;
 
 export class Battle {
   public room: Room;
@@ -168,14 +99,12 @@ export class Battle {
   /** The player list is held open. */
   public listed = false;
   private readonly crafts: Array<Craft | null> = [];
-  private readonly halos = RINGS.map((r) => new Halo(r));
-  private readonly bomb = buildBomb();
+  private readonly arena: Arena3D;
   private news: Line[] = [];
   private newsAt: number[] = [];
   private line = 0;
-  private why: BattleHud["why"] = null;
-  private beepT = 0;
-  private beat = 0;
+  /** Jets each team had at the start. */
+  private all = 0;
   private warnT = 0;
   private smokeT = 0;
   private gunT = 0;
@@ -190,8 +119,6 @@ export class Battle {
   private warmed = 0;
   /** The land stands here, and the others are waited for. */
   private ready = false;
-  private safeT = 0;
-  private changed = false;
   private readonly a = new V3();
   private readonly b = new V3();
   private readonly c = new V3();
@@ -202,7 +129,7 @@ export class Battle {
 
   constructor(private readonly host: Host, private readonly land: Land, public readonly settings: Settings) {
     this.room = this.open();
-    host.scene.add(this.bomb.root, ...this.halos.map((h) => h.root));
+    this.arena = new Arena3D(host.scene);
     this.dress();
   }
 
@@ -250,7 +177,9 @@ export class Battle {
       },
     };
     const { line } = this.settings;
-    return line ? new Away(this.land, this.settings, view, line as Net) : new Room(this.land, this.settings, view);
+    const room = line ? new Away(this.land, this.settings, view, line as Net) : new Room(this.land, this.settings, view);
+    this.all = jetsFor(room.match.minutes, [room.match.team(0).length, room.match.team(1).length]);
+    return room;
   }
 
   /** The same players once more, from the beginning. */
@@ -258,7 +187,6 @@ export class Battle {
     this.room = this.open();
     this.news = [];
     this.newsAt = [];
-    this.why = null;
     this.watching = -1;
     this.dress();
     this.restart();
@@ -282,22 +210,16 @@ export class Battle {
     return this.room instanceof Away ? this.room : null;
   }
 
-  /** Free to fly and fight. In the shop the jet keeps its place in the formation. */
+  /** Free to fly. Before the fight the jet keeps its place in the formation. */
   public get free(): boolean {
-    const { stage } = this.room.match;
-    return !this.loading && !this.room.led && (stage === "fight" || stage === "result");
+    return !this.loading && !this.room.led && this.room.match.stage !== "ready";
   }
 
   public get fighting(): boolean {
     return !this.loading && this.room.match.stage === "fight";
   }
 
-  /** The ring in which the player has work to do now, or -1. */
-  public get job(): number {
-    return this.loading ? -1 : this.room.match.jobFor(this.room.match.seats[ME]);
-  }
-
-  /** Everybody gets a jet in the paint of the team. Orange always attacks and blue always defends, so a team that changes jobs changes its paint too. */
+  /** Everybody gets a jet in the paint of the team. */
   private dress(): void {
     this.undress();
     this.host.wear(TEAM[this.role].paint);
@@ -316,6 +238,7 @@ export class Battle {
   private undress(): void {
     for (const c of this.crafts.splice(0)) {
       if (!c) continue;
+      this.host.falls.drop(c.root);
       c.root.removeFromParent();
       for (const f of c.flames) (f.material as THREE.Material).dispose();
     }
@@ -327,8 +250,7 @@ export class Battle {
 
   public dispose(): void {
     this.undress();
-    for (const h of this.halos) h.dispose();
-    this.bomb.dispose();
+    this.arena.dispose();
     this.host.rockets.count = this.host.carriers.count = this.host.beads.mesh.count = this.host.mine.mesh.count = this.host.theirs.mesh.count = 0;
   }
 
@@ -337,9 +259,7 @@ export class Battle {
     const known = this.land.read(detail.phone ? 12 : 30);
     this.warmed += 1;
     for (const [i, c] of this.crafts.entries()) if (c) this.near(c.root, i);
-    this.halos.forEach((h, i) => this.near(h.root, 12 + i));
-    this.near(this.bomb.root, 9);
-    this.bomb.root.visible = true;
+    this.arena.update(this.warmed * 0.02, 0.02, this.room.match.zone, this.room.match.crates, this.host.camera.getWorldDirection(this.a).multiplyScalar(160).add(this.host.camera.position));
     if (!known || !landed || this.warmed < 8) return;
     const { online } = this;
     if (online) {
@@ -348,11 +268,8 @@ export class Battle {
       online.wait();
       // The slowest player's land has to stand too.
       if (!online.begun) return;
-      // The paint of the team, if it has changed jobs before this player came.
-      if (online.match.changed) this.dress();
       online.match.news.length = 0;
     }
-    this.halos.forEach((h, i) => h.root.position.set(RINGS[i].x, RINGS[i].y, RINGS[i].z));
     this.loading = false;
     this.restart();
   }
@@ -372,10 +289,9 @@ export class Battle {
     this.host.cut(true);
   }
 
-  /** The player has touched the ground. */
+  /** The player has hit the ground or the sea. False when that does not count just now. */
   public crash(): boolean {
-    if (this.safeT > 0) return false;
-    this.safeT = 1.2;
+    if (!this.fighting) return false;
     this.room.crash(ME);
     return true;
   }
@@ -392,38 +308,42 @@ export class Battle {
     return stick * (1 - k) + turn * k;
   }
 
-  /** The next teammate who still flies. */
+  /** The player has no jet left, and not just for a moment. */
+  public get out(): boolean {
+    const me = this.room.match.seats[ME];
+    return !me.alive && me.wait <= 0;
+  }
+
+  /** The next teammate who still flies, for somebody who has no jet left. */
   public next(): void {
     const { seats } = this.room.match;
-    for (let i = 1; i <= seats.length; i += 1) {
+    for (let i = 1; this.out && i <= seats.length; i += 1) {
       const s = seats[(Math.max(0, this.watching) + i) % seats.length];
       if (s.id === ME || !s.alive || s.side !== this.mySide) continue;
       if (s.id !== this.watching) this.host.cut(false);
       this.watching = s.id;
       return;
     }
-    if (this.watching >= 0) this.host.cut(false);
     this.watching = -1;
   }
 
-  /** Where the camera's jet is while the player has none: behind a teammate, or else round the bomb. Returns yaw, pitch, roll and speed. */
+  /** Where the camera's jet is while the player has none: behind a teammate, or else where the own jet came down. Returns yaw, pitch, roll and speed. */
   public follow(time: number, pos: V3): [number, number, number, number] {
     const { match, wings } = this.room;
     if (this.watching < 0 || !match.seats[this.watching].alive) this.next();
     if (this.watching >= 0) {
       const w = wings[this.watching];
       pos.set(w.at.x, w.at.y, w.at.z);
-      return [w.yaw, w.pitch, w.circling ? 0 : w.roll, w.speed];
+      return [w.yaw, w.pitch, w.roll, w.speed];
     }
-    const at = match.bomb.state === "set" ? RINGS[match.bomb.ring] : null;
-    if (at) pos.lerp(this.a.set(at.x, at.y + 10, at.z), 0.04);
-    return [time * 0.14, -0.16, 0, 120];
+    const y = this.land.at(pos.x, pos.z) + 30;
+    pos.y += (y - pos.y) * 0.03;
+    return [time * 0.2, -0.22, 0, 60];
   }
 
   /** One step of the match and of everything that is seen of it. */
   public update(dt: number, time: number): void {
     const { room, host } = this;
-    this.safeT -= dt;
     this.gunT -= dt;
     this.outT = Math.max(0, this.outT - dt);
     this.hitT = Math.max(0, this.hitT - dt);
@@ -437,7 +357,7 @@ export class Battle {
     this.smokeT += dt;
     this.pose(dt);
     this.draw();
-    this.target(dt, time);
+    this.arena.update(time, dt, room.match.zone, room.match.crates);
     this.warn(dt);
     this.newsAt = this.newsAt.map((t) => t + dt);
     while (this.newsAt[0] > 6.5) {
@@ -446,7 +366,7 @@ export class Battle {
     }
     if (this.flybyT > 0) this.flybyT -= dt;
     else if (room.match.seats[ME].alive) {
-      const close = room.wings.find((w) => w.id !== ME && w.alive && this.a.set(w.at.x, w.at.y, w.at.z).distanceTo(host.pos) < 90 && room.match.stage !== "buy");
+      const close = room.wings.find((w) => w.id !== ME && w.alive && this.a.set(w.at.x, w.at.y, w.at.z).distanceTo(host.pos) < 90 && room.match.stage !== "ready");
       if (close) {
         host.sound("flyby", this.a, 1);
         this.flybyT = 1.6;
@@ -463,7 +383,6 @@ export class Battle {
       this.news = [...this.news, line].slice(-5);
       this.newsAt = [...this.newsAt, 0].slice(-5);
     }
-    const seat = (i: number): string => (i === ME ? "You" : match.seats[i].name);
     if (n.what === "hit") {
       if (n.by === ME) {
         this.hitT = 0.16;
@@ -476,73 +395,64 @@ export class Battle {
       const from = room.wings[n.by];
       if (from) this.blows.push({ from: new V3(from.at.x, from.at.y, from.at.z), t: 0 });
     }
-    if (n.what === "down") {
-      const w = room.wings[n.who];
-      const at = this.c.set(w.at.x, w.at.y, w.at.z).clone();
-      host.boom(at, 32, "#ff8a4a", this.b.set(w.way.x, w.way.y, w.way.z).multiplyScalar(w.speed).clone());
-      host.sound("bigExplode", at, 1);
-      if (n.by === ME) {
-        this.downT = 0.5;
-        host.float(`${match.seats[n.who].name.toUpperCase()} IS DOWN  +300`, "#ffd76a", 17);
+    if (n.what === "down") this.down(n.who, n.by, n.weapon);
+    if (n.what === "back" && n.who === ME) {
+      this.restart();
+      const { jets } = match;
+      const left = jets[this.mySide];
+      host.banner("New jet", left === 1 ? "The last one of your team" : `Your team has ${left} jets left`, TEAM[this.role].color, 2);
+    }
+    if (n.what === "out" && n.who === ME && match.jets[this.mySide] > 0) host.float("NO JET LEFT FOR YOU", "#ffb648", 18);
+    if (n.what === "crate") {
+      const { at, way, speed } = room.wings[n.who];
+      const color = FINDS.find((f) => f.id === n.kind)!.color;
+      host.fx.add(PUFF.glow, at.x, at.y, at.z, way.x * speed, way.y * speed, way.z * speed, 0.25, 26, color);
+      if (n.who === ME) {
+        host.float(findName(n.kind).toUpperCase(), color, 18);
         host.sfx.play("powerup");
       }
-      if (n.who === ME) {
-        host.shake(1.4);
-        host.float(n.by < 0 ? "YOU HIT THE GROUND" : `${match.seats[n.by].name.toUpperCase()} GOT YOU`, "#ff7a6c", 20);
-      }
     }
-    if (n.what === "set") {
-      host.sfx.play("klaxon");
-      this.beepT = 0;
-      const good = match.role(match.seats[n.who].side) === this.role;
-      host.banner("The bomb is set", this.role === "ember" ? "Protect it for 40 seconds" : `Fly into ring ${"AB"[match.bomb.ring]} and stop it`, good ? "#ffd76a" : "#ff8a6a", 2.6);
-    }
-    if (n.what === "stopped") host.sfx.play("gate");
-    if (n.what === "drop" && match.seats[n.who].side === this.mySide) host.float(`${seat(n.who).toUpperCase()} LOST THE BOMB`, "#ffb648", 16);
-    if (n.what === "pickup" && n.who === ME) host.float("YOU HAVE THE BOMB", "#ffd76a", 18);
-    if (n.what === "blast") this.explode();
-    if (n.what === "round") {
-      this.why = n.why;
-      const won = n.winner === this.mySide;
-      host.banner(won ? "Round won" : "Round lost", REASON[n.why][won ? 0 : 1], won ? "#a6f7c1" : "#ff8a6a", 4.2);
-      host.sfx.play(won ? "levelUp" : "sting");
-    }
-    if (n.what === "change") {
-      this.dress();
-      this.changed = true;
+    if (n.what === "zone") {
+      host.float("THE ZONE IS CLOSING", "#ff7a9a", 18);
+      host.sfx.play("klaxon", 1.2);
     }
     if (n.what !== "stage") return;
-    if (n.stage === "buy") {
-      this.restart();
-      if (this.changed) host.banner("Change of jobs", this.role === "ember" ? "Now you bring the bomb" : "Now you guard A and B", TEAM[this.role].color, 4);
-      this.changed = false;
-    }
     if (n.stage === "fight") {
+      const [mine, theirs] = [match.team(this.mySide).length, match.team((1 - this.mySide) as Side).length];
       host.sfx.play("start");
-      host.banner(match.half > 0 ? `Round ${match.round}` : "Last round" + (match.changed ? "" : " of this half"), this.role === "frost" ? "Keep the bomb out of A and B" : match.bomb.by === ME ? "You have the bomb: fly into ring A or B" : "Bring the bomb to A or B", TEAM[this.role].color, 2.8);
+      host.banner("Shoot them all down", mine < theirs ? "You are fewer, so your jets have more armour" : `Each team has ${this.all} ${this.all === 1 ? "jet" : "jets"}`, TEAM[this.role].color, 3);
     }
     if (n.stage === "over") host.sfx.play(!match.draw && match.winner === this.mySide ? "levelUp" : "gameOver");
   }
 
-  private explode(): void {
-    const { host } = this;
-    const r = RINGS[this.room.match.bomb.ring];
-    const at = new V3(r.x, r.y, r.z);
-    host.boom(at, 120, "#ffb060");
-    for (let i = 0; i < 9; i += 1) {
-      const w = (i / 9) * Math.PI * 2;
-      host.boom(this.b.set(at.x + Math.cos(w) * 110, at.y + Math.sin(w * 2) * 55, at.z + Math.sin(w) * 110).clone(), 46, "#ff7a1f");
+  /** A jet is lost: on the ground at once, in the air it burns and falls. */
+  private down(who: number, by: number, weapon: string): void {
+    const { host, room } = this;
+    const { seats } = room.match;
+    const w = room.wings[who];
+    const at = new V3(w.at.x, w.at.y, w.at.z);
+    const drift = new V3(w.way.x, w.way.y, w.way.z).multiplyScalar(w.speed);
+    const root = who === ME ? host.own() : this.crafts[who]!.root;
+    const end = (p: V3): void => {
+      host.boom(p.clone(), 34, "#ff8a4a");
+      host.sound("bigExplode", p, 1);
+      host.shake(Math.max(0, Math.min(1.2, 1.3 - p.distanceTo(host.pos) / 500)));
+    };
+    if (weapon === "ground") end(at);
+    else {
+      host.boom(at, 20, "#ff8a4a", drift);
+      host.sound("explode", at, 0.8);
+      host.falls.add(root, drift, FALL, end);
     }
-    for (let i = 0; i < 60; i += 1) {
-      const w = (i / 60) * Math.PI * 2;
-      const v = 260 + Math.random() * 190;
-      host.fx.add(PUFF.fire, at.x, at.y, at.z, Math.cos(w) * v, Math.random() * 90 - 30, Math.sin(w) * v, 1 + Math.random() * 0.9, 34 + Math.random() * 30, "#ff8a2a");
+    if (by === ME) {
+      this.downT = 0.5;
+      host.float(`${seats[who].name.toUpperCase()} IS DOWN`, "#ffd76a", 17);
+      host.sfx.play("powerup");
     }
-    host.fx.add(PUFF.glow, at.x, at.y, at.z, 0, 0, 0, 0.7, 420, "#ffd9a0");
-    host.flash(1);
-    host.shake(1.5);
-    host.sound("bigExplode", at, 0.6);
-    host.sfx.play("thunder");
+    if (who !== ME) return;
+    host.shake(1.4);
+    const sea = this.land.at(w.at.x, w.at.z) < 1;
+    host.float(weapon === "ground" ? (sea ? "YOU HIT THE SEA" : "YOU HIT THE GROUND") : by < 0 ? "YOU STAYED OUTSIDE THE ZONE" : `${seats[by].name.toUpperCase()} GOT YOU`, "#ff7a6c", 20);
   }
 
   private blast(r: Rocket, cause: number): void {
@@ -579,11 +489,8 @@ export class Battle {
     }
   }
 
-  /** The way a jet lies in the air. In a ring it flies round while its pilot looks elsewhere. */
-  public attitude(w: Wing, out: THREE.Quaternion): THREE.Quaternion {
-    if (w.circling) this.e.set(Math.asin(Math.max(-1, Math.min(1, w.way.y))), Math.atan2(-w.way.x, -w.way.z), w.roll);
-    else this.e.set(w.pitch, w.yaw, w.roll);
-    return out.setFromEuler(this.e);
+  private attitude(w: Wing, out: THREE.Quaternion): THREE.Quaternion {
+    return out.setFromEuler(this.e.set(w.pitch, w.yaw, w.roll));
   }
 
   private pose(dt: number): void {
@@ -592,8 +499,12 @@ export class Battle {
       if ((this.burning[w.id] ?? 0) > 0) this.flare(w, dt);
       const c = this.crafts[w.id];
       if (!c) continue;
-      c.root.visible = w.alive;
-      if (!w.alive) continue;
+      if (!w.alive) {
+        if (!host.falls.has(c.root)) c.root.visible = false;
+        continue;
+      }
+      host.falls.drop(c.root);
+      c.root.visible = true;
       c.root.position.set(w.at.x, w.at.y, w.at.z);
       if (detail.phone) this.lighten(c, w);
       this.attitude(w, c.root.quaternion);
@@ -685,41 +596,6 @@ export class Battle {
     return h;
   }
 
-  /** The two rings, and the bomb wherever it is. */
-  private target(dt: number, time: number): void {
-    const { match, wings } = this.room;
-    const b = match.bomb;
-    this.beat = Math.max(0, this.beat - dt * 5);
-    if (b.state === "set" && match.stage === "fight" && (this.beepT -= dt) <= 0) {
-      // Faster and faster.
-      this.beepT = Math.max(0.11, Math.min(1, b.left / 26));
-      this.beat = 1;
-      const r = RINGS[b.ring];
-      this.a.set(r.x, r.y, r.z);
-      // Heard all over the arena, louder close by.
-      this.a.lerp(this.host.pos, 0.55);
-      this.host.sound("ui", this.a, b.left < 10 ? 1.9 : 1.5);
-    }
-    this.halos.forEach((h, i) => {
-      const busy = match.seats.some((s) => s.work > 0 && match.ringAt(s.at) === i);
-      h.update(time, dt, b.state === "set" && b.ring === i ? 1 : 0, busy, b.ring === i ? this.beat : 0);
-    });
-    const { root, lamp } = this.bomb;
-    const by = b.state === "carried" ? wings[b.by] : null;
-    root.visible = b.state !== "gone" && !(by && by.id === ME && !match.seats[ME].alive);
-    lamp.emissiveIntensity = 0.6 + this.beat * 7 + (b.state === "dropped" ? 2.5 + Math.sin(time * 9) * 2 : 0);
-    if (by) {
-      // Slung under the jet.
-      this.attitude(by, root.quaternion);
-      root.scale.setScalar(0.42);
-      root.position.set(by.at.x, by.at.y, by.at.z).add(this.a.set(0, -2.1, 0.8).applyQuaternion(root.quaternion));
-    } else {
-      root.scale.setScalar(b.state === "set" ? 4.2 : 3);
-      root.position.set(b.at.x, b.at.y + Math.sin(time * 1.4) * 2, b.at.z);
-      root.rotation.set(0.3, time * 0.7, 0.15);
-    }
-  }
-
   /** Beeps faster the nearer a missile is. */
   private warn(dt: number): void {
     const d = this.danger;
@@ -744,7 +620,7 @@ export class Battle {
   }
   private readonly spotted: Point = { x: 0, y: 0, z: 0 };
 
-  /** Names of friends, the targets, the bomb, warnings and hits, painted over the picture. */
+  /** Names of friends, crates, where enemies were last, warnings and hits, painted over the picture. */
   public paint(brush: Brush, pos: V3, fwd: V3, speed: number, lock: number): void {
     const { g, W, H, small, pad, time, project, edge, text, mono } = brush;
     const { match, wings } = this.room;
@@ -753,53 +629,56 @@ export class Battle {
     const at = new V3();
     const km = (d: number): string => `${(d / 300).toFixed(1)} KM`;
     const inside = (): boolean => p.x > 16 && p.x < W - 16 && p.y > 16 && p.y < H - 16;
-    const buy = match.stage === "buy";
-    const b = match.bomb;
-    const role = this.role;
+    const fight = match.stage === "fight";
 
-    // Targets.
-    if (!buy) for (const [i, r] of RINGS.entries()) {
-      const hot = b.state === "set" && b.ring === i;
-      if (b.state === "set" && !hot) continue;
-      at.set(r.x, r.y, r.z);
-      const d = at.distanceTo(pos);
-      const color = hot ? "#ff5a44" : "#ffd76a";
-      if (!project(at, p) || !inside()) {
-        edge(at, color, `${"AB"[i]} ${km(d)}`);
-        continue;
+    // The nearest crates this player has room for.
+    if (fight && me.alive) {
+      const near = match.crates.filter((c) => c.wait <= 0 && match.wants(me, c.kind)).map((c) => ({ c, d: Math.hypot(c.at.x - pos.x, c.at.y - pos.y, c.at.z - pos.z) })).filter((x) => x.d < 1900).sort((x, y) => x.d - y.d);
+      for (const { c, d } of near.slice(0, small ? 2 : 4)) {
+        if (!project(at.set(c.at.x, c.at.y, c.at.z), p) || !inside()) continue;
+        const goods = FINDS.find((f) => f.id === c.kind)!;
+        const y = p.y + Math.min(60, ((20 / Math.max(30, d)) * H) / 1.2) + 14;
+        g.globalAlpha = d > 1100 ? 0.7 : 1;
+        g.font = mono(small ? 9 : 10.5, 800);
+        text(goods.name.toUpperCase(), p.x, y, goods.color);
+        g.font = mono(small ? 8 : 9, 700);
+        text(km(d), p.x, y + 12, "#ffffff");
       }
-      const s = small ? 11 : 13;
-      const y = p.y - Math.min(H * 0.3, ((150 / Math.max(60, d)) * H) / 1.2) - s - 8;
-      const top = Math.max(pad ? 74 : 120, y);
-      g.fillStyle = "rgba(2,6,14,0.72)";
-      g.beginPath();
-      for (const [x, v] of [[0, -s * 1.35], [s * 1.35, 0], [0, s * 1.35], [-s * 1.35, 0]]) g.lineTo(p.x + x, top + v);
-      g.closePath();
-      g.fill();
-      g.strokeStyle = color;
-      g.lineWidth = 2;
-      g.stroke();
-      g.font = mono(small ? 12 : 14, 800);
-      text("AB"[i], p.x, top + 1, color);
-      g.font = mono(small ? 9 : 10, 700);
-      text(km(d), p.x, top - s * 1.35 - 9, color);
+      g.globalAlpha = 1;
     }
 
-    // The bomb on its own in the air.
-    const close = (q: Point): boolean => Math.hypot(q.x - pos.x, q.y - pos.y, q.z - pos.z) < 1000;
-    if (b.state === "dropped" && (role === "ember" || close(b.at))) {
-      at.set(b.at.x, b.at.y, b.at.z);
-      const label = `BOMB ${km(at.distanceTo(pos))}`;
-      if (!project(at, p) || !inside()) edge(at, "#ffb648", label);
-      else {
-        g.font = mono(11, 800);
-        text(label, p.x, p.y - 24, "#ffb648");
-        g.strokeStyle = "#ffb648";
-        g.lineWidth = 2;
+    // Where the big radar has found those who are out of sight.
+    if (fight) {
+      const k = Math.max(0.3, 1 - (this.room.swept / SWEEP) * 0.7);
+      let nearest = Infinity;
+      let away: { at: V3; d: number } | null = null;
+      for (const s of match.seats) {
+        const m = this.room.marks[s.id];
+        if (!m || !s.alive || s.side === me.side) continue;
+        if (this.seen(s.id)) {
+          nearest = 0;
+          continue;
+        }
+        at.set(m.x, m.y, m.z);
+        const d = at.distanceTo(pos);
+        if (!project(at, p) || !inside()) {
+          if (d < nearest) [nearest, away] = [d, { at: at.clone(), d }];
+          continue;
+        }
+        nearest = 0;
+        g.globalAlpha = k;
+        g.strokeStyle = "#ff6a5a";
+        g.lineWidth = 1.6;
         g.beginPath();
-        g.arc(p.x, p.y, 15 + Math.sin(time * 6) * 3, 0, 6.283);
+        for (const [x, y] of [[0, -8], [8, 0], [0, 8], [-8, 0]]) g.lineTo(p.x + x, p.y + y);
+        g.closePath();
         g.stroke();
+        g.font = mono(small ? 8 : 9, 700);
+        text(km(d), p.x, p.y - 15, "#ff9a8c");
+        g.globalAlpha = 1;
       }
+      // An arrow only when no enemy is in the picture.
+      if (away && nearest > 0 && me.alive) edge(away.at, "#ff9a8c", km(away.d));
     }
 
     // Friends, through mountains too.
@@ -809,10 +688,9 @@ export class Battle {
       at.set(w.at.x, w.at.y + 9, w.at.z);
       if (!project(at, p) || p.x < 0 || p.x > W || p.y < 0 || p.y > H) continue;
       const d = at.distanceTo(pos);
-      const carries = b.state === "carried" && b.by === s.id;
       g.font = mono(small ? 9 : 10.5, 700);
       g.globalAlpha = d > 1500 ? 0.65 : 1;
-      text(carries ? `${s.name} · BOMB` : s.name, p.x, p.y - 15, carries ? "#ffd76a" : "#9fe8b4");
+      text(s.name, p.x, p.y - 15, "#9fe8b4");
       g.fillStyle = "#9fe8b4";
       g.beginPath();
       g.moveTo(p.x - 5, p.y - 7);
@@ -841,14 +719,24 @@ export class Battle {
         }
       }
       this.signs(brush, fwd);
+      const off = match.inside(pos);
+      if (fight && off < 0) {
+        const { zone } = match;
+        edge(at.set(zone.x, pos.y, zone.z), "#ff7a9a", km(-off));
+        const y = H * (pad ? 0.22 : 0.2);
+        g.font = mono(small ? 14 : 18, 800);
+        if (Math.sin(time * 9) > -0.5) text("OUTSIDE THE ZONE", W / 2, y, "#ff5a7e");
+        g.font = mono(small ? 10 : 12, 700);
+        text(`FLY BACK · ${Math.ceil(-off)} M`, W / 2, y + (small ? 16 : 21), "#ffffff");
+      }
     }
-    if (this.outT > 0 && me.alive) {
+    if (this.outT > 0 && me.alive && match.inside(pos) >= 0) {
       g.font = mono(small ? 13 : 17, 800);
       text("EDGE OF THE BATTLE · TURNING BACK", W / 2, H * 0.3, "#ffd76a");
     }
   }
 
-  /** What the pilot has to know at once: hits, missiles, the work at the bomb. */
+  /** What the pilot has to know at once: hits and missiles. */
   private signs({ g, W, H, small, pad, time, text, mono }: Brush, fwd: V3): void {
     const { match } = this.room;
     const me = match.seats[ME];
@@ -884,37 +772,21 @@ export class Battle {
       g.font = mono(small ? 11 : 13, 700);
       text(me.pack.flares > 0 ? (pad ? "TAP FLARES" : "PRESS E FOR FLARES") : "TURN HARD", W / 2, y + (small ? 18 : 24), "#ffffff");
     }
-    const ring = this.job;
-    if (ring < 0) return;
-    const ember = this.role === "ember";
-    const y = H * (pad ? 0.66 : 0.7);
-    const r = small ? 21 : 27;
-    const k = Math.min(1, me.work / match.workTime(me));
-    g.lineWidth = small ? 6 : 8;
-    g.strokeStyle = "rgba(2,6,14,0.7)";
-    g.beginPath();
-    g.arc(W / 2, y, r, 0, 6.283);
-    g.stroke();
-    g.strokeStyle = ember ? "#ffb43a" : "#7cc8ff";
-    g.beginPath();
-    g.arc(W / 2, y, r, -1.571, -1.571 + 6.283 * k);
-    g.stroke();
-    g.font = mono(small ? 12 : 15, 800);
-    text((match.workTime(me) - me.work).toFixed(1), W / 2, y + 1, "#ffffff");
-    g.font = mono(small ? 11 : 13, 800);
-    text(ember ? "SETTING THE BOMB · STAY IN THE RING" : "STOPPING THE BOMB · STAY IN THE RING", W / 2, y + r + (small ? 14 : 18), ember ? "#ffd76a" : "#bfe4ff");
   }
 
-  /** Blips for the radar: enemies in view, friends, and what the match is about. */
+  /** Blips for the radar: enemies in view or where they were last, friends, and crates nearby. */
   public blips(push: (p: V3, k: number) => void): void {
-    const { match, wings } = this.room;
-    const b = match.bomb;
-    for (const r of RINGS) push(this.a.set(r.x, r.y, r.z), 2);
-    if (b.state === "set" || (b.state === "dropped" && this.role === "ember")) push(this.a.set(b.at.x, b.at.y, b.at.z), 1);
+    const { match, wings, marks } = this.room;
+    const { pos } = this.host;
+    for (const c of match.crates) if (c.wait <= 0 && Math.hypot(c.at.x - pos.x, c.at.z - pos.z) < 1600) push(this.a.set(c.at.x, c.at.y, c.at.z), 2);
     for (const w of wings) {
       if (w.id === ME || !w.alive || w.id === this.watching) continue;
       const friend = w.side === this.mySide;
       if (friend || this.seen(w.id)) push(this.a.set(w.at.x, w.at.y, w.at.z), friend ? 4 : 0);
+      else {
+        const m = marks[w.id];
+        if (m) push(this.a.set(m.x, m.y, m.z), 5);
+      }
     }
   }
 
@@ -925,6 +797,6 @@ export class Battle {
   }
 
   public get hud(): BattleHud {
-    return board(this.room, ME, { loading: this.loading, watching: this.watching, listed: this.listed, news: this.news, why: this.why, online: this.online !== null, lost: this.online?.lost ?? false, waiting: this.ready });
+    return board(this.room, ME, { loading: this.loading, watching: this.watching, listed: this.listed, news: this.news, all: this.all, online: this.online !== null, lost: this.online?.lost ?? false, waiting: this.ready });
   }
 }

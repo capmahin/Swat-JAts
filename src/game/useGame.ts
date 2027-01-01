@@ -5,7 +5,6 @@ import { INITIAL_HUD, type HudState, type Phase } from "./types";
 import type { EndingId } from "./story";
 import type { MetaState, PlanPerk, UpgradeKey } from "./types";
 import type { Settings } from "../battle/room";
-import type { Item } from "../battle/rules";
 import type { Race, Skill } from "../race/career";
 import { album } from "./album";
 import { CRAZY } from "./edition";
@@ -273,9 +272,6 @@ export interface GameActions {
   /** Team Battle. */
   battleStart: (settings: Settings) => void;
   battleAgain: () => void;
-  battleBuy: (item: Item) => void;
-  battleUndo: () => void;
-  battleReady: () => void;
   battleFlares: () => void;
   battleNext: () => void;
   battleList: (open: boolean) => void;
@@ -517,9 +513,9 @@ export function useGame(): GameController {
       if (covered) await openRef.current;
       if (gone) return;
       const kept = covered ? album.open(ship.color, SHIP_JETS.length) : null;
-      // Last of all on computers: the instruments, drawn once unseen, so the first flight starts without a stop.
+      // Last of all: the instruments and a phone's buttons, drawn once unseen, so the first flight starts without a stop.
       const lift = async (): Promise<void> => {
-        for (let k = 1; !detail.phone && covered && k <= TRIALS && !gone; k += 1) {
+        for (let k = 1; covered && k <= TRIALS && !gone; k += 1) {
           setTrial(k);
           for (let i = 0; i < 3; i += 1) await breathe(0);
         }
@@ -605,9 +601,6 @@ export function useGame(): GameController {
       jump: () => flight((game) => game.jump()),
       battleStart: (settings: Settings) => flight((game) => game.startBattle(settings)),
       battleAgain: () => flight((game) => game.battleAgain()),
-      battleBuy: (item: Item) => flight((game) => game.battleBuy(item)),
-      battleUndo: () => flight((game) => game.battleUndo()),
-      battleReady: () => flight((game) => game.battleReady()),
       battleFlares: () => flight((game) => game.battleFlares()),
       battleNext: () => flight((game) => game.battleNext()),
       battleList: (open: boolean) => flight((game) => game.battleList(open)),

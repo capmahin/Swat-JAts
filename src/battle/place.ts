@@ -1,27 +1,24 @@
 /** Where Team Battle is flown: a long island with a wall of mountains, open sea on both sides, and one pass to the south. */
-import type { Point, Role } from "./rules";
+import type { Point, Side } from "./rules";
 
 export const CENTRE = { x: 3550, z: 8250 };
 /** Jets are turned back beyond this distance from the centre. */
 export const EDGE = 2700;
-export const RING = 150;
-/** A lies behind the highest peaks, B beside the pass. Both are equally far for both teams. */
-export const RINGS: readonly [Point, Point] = [{ x: 4300, y: 270, z: 7000 }, { x: 4300, y: 270, z: 9500 }];
-/** Where a team is when the fight begins, and the way it looks. */
-export const GATES: Record<Role, Point & { yaw: number }> = {
-  ember: { x: 1400, y: 360, z: 8250, yaw: -Math.PI / 2 },
-  frost: { x: 5700, y: 360, z: 8250, yaw: Math.PI / 2 },
-};
-/** In the shop the teams fly towards their gate at this speed, in metres a second. */
+/** Where a team is when the fight begins, and the way it looks. Side 0 comes from the west, side 1 from the east. */
+export const GATES: ReadonlyArray<Point & { yaw: number }> = [
+  { x: 1400, y: 360, z: 8250, yaw: -Math.PI / 2 },
+  { x: 5700, y: 360, z: 8250, yaw: Math.PI / 2 },
+];
+/** Before the fight the teams fly towards their gate at this speed, in metres a second. */
 export const PARADE = 60;
 /** Places in the formation: to the right, up, ahead. The first one sees all others. */
-const SLOTS: ReadonlyArray<readonly [number, number, number]> = [[0, 0, 0], [46, 4, 62], [-46, 4, 62], [92, 12, 118], [-92, 12, 118]];
+const SLOTS: ReadonlyArray<readonly [number, number, number]> = [[0, 0, 0], [46, 4, 62], [-46, 4, 62], [92, 12, 118]];
 
 /** A place in the formation, `gone` metres after it set off. */
-export function slotAt(role: Role, slot: number, gone: number, out: Point): Point {
-  const g = GATES[role];
+export function slotAt(side: Side, slot: number, gone: number, out: Point): Point {
+  const g = GATES[side];
   const [right, up, ahead] = SLOTS[slot % SLOTS.length];
-  const on = gone + ahead - 900;
+  const on = gone + ahead - 300;
   const [dx, dz] = [-Math.sin(g.yaw), -Math.cos(g.yaw)];
   out.x = g.x + dx * on - dz * right;
   out.y = g.y + up;

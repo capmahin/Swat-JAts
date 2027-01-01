@@ -4,7 +4,7 @@
  * that there is always a next place to fly to.
  */
 import { Room, type Settings, type Stage3D } from "./room";
-import { HURT, type Item, type Point, type Weapon } from "./rules";
+import { HURT, type Point, type Weapon } from "./rules";
 import { FLAG, SAY, take, tell, type Hall, type Happening, type Row, type Snap } from "./wire";
 import { nose, type Wing } from "./wings";
 import type { Land } from "./place";
@@ -37,6 +37,8 @@ export class Away extends Room {
   /** Until when each of the others fires, and the time to its next bullet. */
   private readonly firing: Array<{ dir: Point | null; t: number }>;
   private resting = false;
+  /** Seconds in which the server is expected to say that the jet has crashed. */
+  private crashT = 0;
   private taken = false;
   private hall: Hall | null = null;
   /** The server has sent the first picture of the match. */
@@ -66,26 +68,10 @@ export class Away extends Room {
 
   /* ------------------------------- What the player does ------------------------------- */
 
-  public override buy(id: number, item: Item): boolean {
-    // Shown at once. What the server answers counts.
-    const ok = super.buy(id, item);
-    if (ok) this.net.say({ t: "buy", i: item });
-    return ok;
-  }
-
-  public override undo(id: number): Item | null {
-    const item = super.undo(id);
-    if (item) this.net.say({ t: "undo" });
-    return item;
-  }
-
-  public override ready(id: number): void {
-    this.match.seats[id].ready = true;
-    this.net.say({ t: "ok" });
-  }
-
+  /** The server hears of it, and says what it did. Until then the jet is not reported any more. */
   public override crash(): void {
-    this.net.say({ t: "ground" });
+    if (this.crashT <= 0) this.net.say({ t: "ground" });
+    this.crashT = 1.5;
   }
 
   public override gun(by: number, dir: Point, from?: Point): void {
@@ -132,18 +118,21 @@ export class Away extends Room {
     if (this.ahead === -Infinity || Math.abs(ahead - this.ahead) > 3000) this.ahead = ahead;
     this.shaky = mix(this.shaky, Math.min(400, Math.abs(this.ahead - ahead)), 0.06);
     this.ahead = Math.max(this.ahead - 0.4, ahead);
-    const was = { stage: match.stage, round: match.round, changed: match.changed };
+    const was = match.stage;
     if (s.m) {
+      const mine = match.seats[ME].alive;
       take(match, s.m, this.seat);
       match.seats.forEach((x, i) => (this.wings[i].alive = x.alive));
+      // A new jet: it starts where the server has put it.
+      const at = s.w[this.seat(ME)];
+      if (!mine && match.seats[ME].alive && at) this.place(this.wings[ME], at, null, 0, 0);
+      if (!match.seats[ME].alive) this.crashT = 0;
     }
-    const [left, half, bomb, flown, x, y, z] = s.c;
+    const [left, flown, ...waits] = s.c;
     match.left = left;
-    match.half = half;
-    match.bomb.left = bomb;
-    if (match.bomb.state !== "carried") Object.assign(match.bomb.at, { x, y, z });
-    if (match.stage === "buy") {
-      if (Math.abs(this.gone - flown) > 30 || was.stage !== "buy") this.gone = flown;
+    waits.forEach((v, i) => Object.assign(match.seats[this.seat(i)], { wait: Math.max(0, v), safe: Math.max(0, -v) }));
+    if (match.stage === "ready") {
+      if (Math.abs(this.gone - flown) > 30) this.gone = flown;
       else this.gone = mix(this.gone, flown, 0.15);
     }
     if (s.w.length > 0) {
@@ -161,11 +150,8 @@ export class Away extends Room {
       if (here.what === "hit" && here.by === ME && here.weapon === "gun") continue;
       match.news.push(here);
     }
-    // Somebody who came late, or was away, still has to hear that a round has begun.
-    if (s.m && (match.stage !== was.stage || match.round !== was.round) && !s.n?.some((n) => n.what === "stage")) {
-      if (match.changed !== was.changed) match.news.push({ what: "change" });
-      match.news.push({ what: "stage", stage: match.stage });
-    }
+    // Somebody who came late, or was away, still has to hear that the fight has begun.
+    if (match.stage !== was && !s.n?.some((n) => n.what === "stage")) match.news.push({ what: "stage", stage: match.stage });
     for (const e of s.e ?? []) this.happen(e);
     this.begun = true;
   }
@@ -197,7 +183,7 @@ export class Away extends Room {
     }
   }
 
-  /** In the same places as on the server, or else jets would jump when the round begins. */
+  /** In the same places as on the server, or else jets would jump when the fight begins. */
   protected override order(id: number): number {
     return this.seat?.(id) ?? id;
   }
@@ -214,15 +200,18 @@ export class Away extends Room {
     this.read();
     const { match } = this;
     this.led = this.resting || this.taken;
-    match.half = Math.max(0, match.half - (match.stage === "over" ? 0 : dt));
-    if (match.stage === "buy") this.parade(dt);
+    if (match.stage === "ready") this.parade(dt);
     else this.others(dt);
-    if (match.stage === "fight" && match.bomb.state === "set") match.bomb.left = Math.max(0, match.bomb.left - dt);
-    else if (match.stage !== "over") match.left = Math.max(0, match.left - dt);
-    for (const w of this.wings) Object.assign(match.seats[w.id].at, w.at);
-    if (match.bomb.state === "carried" && match.bomb.by >= 0) Object.assign(match.bomb.at, this.wings[match.bomb.by].at);
+    if (match.stage !== "over") match.left = Math.max(0, match.left - dt);
+    match.move();
+    for (const s of match.seats) {
+      Object.assign(s.at, this.wings[s.id].at);
+      s.wait = Math.max(0, s.wait - dt);
+      s.safe = Math.max(0, s.safe - dt);
+    }
     this.watch();
-    if (match.stage !== "buy") this.shots.tick(dt, this.wings);
+    this.sweep(dt);
+    if (match.stage !== "ready") this.shots.tick(dt, this.wings);
     this.speak(dt);
   }
 
@@ -239,19 +228,14 @@ export class Away extends Room {
     const b = past[i + 1] ?? null;
     for (const w of this.wings) {
       const from = a.w[this.seat(w.id)];
-      const s = this.match.seats[w.id];
-      if (!from) continue;
+      // A jet that is down lies where it fell until the next one is seen.
+      if (!from || !w.alive) continue;
       const fire = this.firing[w.id];
-      if (w.id === ME) {
-        // Work at the bomb is counted on the server.
-        const last = past[past.length - 1].w[this.seat(ME)];
-        if (last) s.work = this.match.jobFor(s) < 0 ? 0 : Math.max(last[8], Math.min(last[8] + 0.35, s.work + dt));
-        if (!this.led) continue;
-      } else s.work = from[8];
+      if (w.id === ME && !this.led) continue;
       const to = (b && b.w[this.seat(w.id)]) || null;
       const k = b && to ? Math.max(0, Math.min(1, (t - a.k) / Math.max(1, b.k - a.k))) : 0;
       this.place(w, from, to, k, to ? 0 : Math.max(0, Math.min(BLIND, (t - a.k) / 1000)));
-      fire.dir = from[7] & FLAG.gun ? { x: from[9], y: from[10], z: from[11] } : null;
+      fire.dir = from[7] & FLAG.gun ? { x: from[8], y: from[9], z: from[10] } : null;
       if (!fire.dir || !w.alive || this.match.stage !== "fight") {
         fire.t = 0;
         continue;
@@ -264,18 +248,11 @@ export class Away extends Room {
   private place(w: Wing, a: number[], b: number[] | null, k: number, on: number): void {
     const flags = a[7];
     w.burning = (flags & FLAG.burning) > 0;
-    w.circling = flags & FLAG.left ? -1 : flags & FLAG.right ? 1 : 0;
     w.yaw = b ? mixAngle(a[3], b[3], k) : a[3];
     w.pitch = b ? mix(a[4], b[4], k) : a[4];
     w.roll = b ? mixAngle(a[5], b[5], k) : a[5];
     w.speed = b ? mix(a[6], b[6], k) : a[6];
-    w.turn = w.circling ? (w.circling * w.speed) / 75 : 0;
-    if (b) {
-      const d = { x: b[0] - a[0], y: b[1] - a[1], z: b[2] - a[2] };
-      const l = Math.hypot(d.x, d.y, d.z);
-      if (w.circling && l > 1) Object.assign(w.way, { x: d.x / l, y: d.y / l, z: d.z / l });
-    }
-    if (!w.circling) nose(w, w.way);
+    nose(w, w.way);
     w.at.x = (b ? mix(a[0], b[0], k) : a[0]) + w.way.x * w.speed * on;
     w.at.y = (b ? mix(a[1], b[1], k) : a[1]) + w.way.y * w.speed * on;
     w.at.z = (b ? mix(a[2], b[2], k) : a[2]) + w.way.z * w.speed * on;
@@ -284,13 +261,14 @@ export class Away extends Room {
   /** Tells the server where the jet is, ten times a second and only while it flies. */
   private speak(dt: number): void {
     this.aimT -= dt;
+    this.crashT -= dt;
     this.sayT -= dt;
     const { stage, seats } = this.match;
-    if (this.resting || this.sayT > 0 || (stage !== "fight" && stage !== "result") || !seats[ME].alive) return;
+    if (this.resting || this.crashT > 0 || this.sayT > 0 || stage !== "fight" || !seats[ME].alive) return;
     this.sayT = Math.max(0, this.sayT + SAY);
     const w = this.wings[ME];
     const r = (v: number, k: number): number => Math.round(v * k) / k;
-    const flags = (w.burning ? FLAG.burning : 0) | (w.circling < 0 ? FLAG.left : w.circling > 0 ? FLAG.right : 0);
+    const flags = w.burning ? FLAG.burning : 0;
     const p = [r(w.at.x, 10), r(w.at.y, 10), r(w.at.z, 10), r(w.yaw, 1000), r(w.pitch, 1000), r(w.roll, 100), r(w.speed, 1), r(w.way.x, 1000), r(w.way.y, 1000), r(w.way.z, 1000), flags];
     const g = this.aim && this.aimT > 0 ? [r(this.aim.x, 1000), r(this.aim.y, 1000), r(this.aim.z, 1000)] : undefined;
     const h = this.claims.size ? [...this.claims].map(([who, n]): [number, number] => [this.seat(who), n]) : undefined;

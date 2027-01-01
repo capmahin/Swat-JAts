@@ -1,90 +1,98 @@
 # Team Battle: the rules
 
-1 January 2027. Matches against bots and rooms for friends are built, with jets. The server still has to be put online (section 12).
+1 January 2027. Two teams of jets fight in the air until one team has no jet left. You play against bots, or with friends in a room. Jets only, for now.
 
-Two teams of jets fight in short rounds. One team brings a bomb to a target, the other team stops them. It plays like a Counter-Strike round, but in the air, with our own names, places and look.
+## 1. How to win
 
-## 1. Rooms
+- **Shoot down all enemy jets.** The team that has none left loses at once.
+- If the time is up first, the team with **more jets left** wins. With the same number, the team whose flying jets have more health and armour wins. With the same again, it is a draw.
 
-- **Team Battle** is a button in the menu, on desktop and on phones.
-- **With friends**, then **Create a room**, gives a 5-letter code and a link. Friends open the link or type the code.
-- Everybody picks a team and a jet. The player who made the room presses **Start battle**.
-- Bots fill empty places. A friend who comes while a match is running gets the jet of a bot at once.
-
-| Room | Players | Teams |
-| --- | --- | --- |
-| With a phone in it | 2 to 4 | 1 against 1, or 2 against 2 (with 3 players, a bot is the fourth) |
-| Only computers | 2 to 10 | up to 5 against 5 |
-
-- **Against bots** starts at once, without a room and without the server.
+There is no bomb, no shop and no money.
 
 ## 2. Teams
 
-- **Ember** (orange) attacks. **Frost** (blue) defends.
-- In the middle of the match the teams change jobs, and their colors: orange always attacks, blue always defends.
-- You see your teammates' names through mountains. Enemies show only when you can see them.
+The teams are **Ember** (orange) and **Frost** (blue). You choose how many jets fly on each side, your own team first:
+
+1 v 1, 1 v 2, 1 v 3, 2 v 2, 2 v 3, 3 v 3, 4 v 4
+
+- You see your teammates' names through mountains. Enemies show only when you can see them, and for a moment every 7 seconds, when the big radar finds everybody.
 - You can't hurt your own team.
+- **A smaller team gets armour.** Each of its jets has more of it the more it is outnumbered, and it mends itself when nobody has hit the jet for 5 seconds.
 
-## 3. One round
-
-1. **Buying, 15 seconds.** Both teams wait on their own side. Nobody can shoot.
-2. **Fight, 2 minutes.** One life. If you are shot down, you watch a teammate until the round ends.
-3. **Result, 5 seconds.** Then the next round begins.
-
-Ember wins the round if the bomb explodes, or if all of Frost is shot down.
-
-Frost wins the round if all of Ember is shot down before the bomb is set, if time runs out before the bomb is set, or if the bomb is stopped.
-
-## 4. The bomb
-
-- One Ember jet carries it. If that jet is shot down, the bomb falls, and a teammate picks it up by flying through it.
-- There are two targets, **A** and **B**. Each one is a big ring of light in the air.
-- **Set the bomb:** stay inside the ring for 4 seconds.
-- It explodes **40 seconds** later. The round clock no longer counts.
-- **Stop the bomb:** a Frost jet stays inside the ring for 7 seconds, or 4 seconds with the tool kit.
-- If you leave the ring, you start again from zero.
-- In the ring your jet flies slow circles by itself, but you can still aim and shoot. So it works with a thumb too.
-
-## 5. Match length
-
-Every match takes **10 minutes**: two halves of 5 minutes. A round that is running at the end of a half is played to its end, so a match takes 10 to 13 minutes.
-
-- After the first half the teams change jobs.
-- Whoever has won more rounds wins. With the same number, the team that has shot down more jets wins. With the same again, it is a draw.
-- Bots are Easy, Normal or Hard. On Easy a new player wins more often than not.
-
-## 6. Money
-
-Everybody starts with 800. At the change of jobs, all money and equipment is set back.
-
-| You get money for | Money |
+| Teams | Armour of each jet in the smaller team |
 | --- | --- |
-| Winning a round | 3000 |
-| Losing a round | 1800 |
-| Shooting down an enemy | 300 |
-| Setting or stopping the bomb | 300 |
+| 2 v 3 | 63 |
+| 1 v 2 | 125 |
+| 1 v 3 | 250 |
 
-The most you can have is 10,000.
+## 3. Time and jets
 
-## 7. Shop
+A match takes **2, 5, 7 or 10 minutes** at most. A longer match has more jets, so that it is not over too soon. Both teams always have the same number:
 
-Every jet has 100 health and the same speed and turning. The jet you choose changes only the look. The gun is free and never runs empty.
+| Teams | 2 minutes | 5 minutes | 7 minutes | 10 minutes |
+| --- | --- | --- | --- | --- |
+| 1 v 1 | 1 | 3 | 4 | 5 |
+| 1 v 2, 2 v 2 | 2 | 6 | 8 | 10 |
+| 1 v 3, 2 v 3, 3 v 3 | 3 | 9 | 12 | 15 |
+| 4 v 4 | 4 | 12 | 16 | 20 |
 
-| Item | Price | What it does |
+- Before the fight there is a countdown of 5 seconds.
+- Who is shot down gets the team's next jet after 5 seconds. For 3 seconds no enemy can hurt it.
+- When no jet is left for you, you watch your teammates.
+
+## 4. Ground and sea
+
+A jet that touches the ground or the sea **explodes**, whatever health it had. It counts as a lost jet, but gives nobody a point. A jet that is shot down burns, falls and explodes below.
+
+In the missions it is the same. The auto pilot keeps your jet out of the ground.
+
+## 5. The zone
+
+A wall of red light stands round the arena. It closes in four times, to a place that is different in every match. The radar shows the zone, and a thin circle where it will be next.
+
+| Part of the match | Width of the zone, from its middle | Health lost each second outside |
 | --- | --- | --- |
-| Hunter | 300 | One fast missile |
-| Swarm | 700 | Eight small missiles |
-| Cluster | 900 | Bursts into many blasts |
-| Shock | 1200 | Lightning jumps to jets close by |
-| Inferno | 2000 | Huge fireball, slow |
-| Armour | 650 | 50 more health |
-| Flares | 400 | Two times: missiles lose you |
-| Strong gun | 1500 | Each hit does a third more damage |
-| Tool kit | 400 | Frost only: stops the bomb faster |
+| Start | 2700 m | 4 |
+| First time | 1900 m | 5 |
+| Second time | 1350 m | 7 |
+| Third time | 950 m | 9 |
+| Last time | 650 m | 12 |
 
-You can carry up to three missiles. What you have not used stays with you if you live through the round.
+The health you lose outside is taken from your armour first.
 
-## 8. Different from the missions
+## 6. Crates
+
+Every jet has 100 health, a gun that never runs empty, 2 Hunter missiles and 2 flares. Everything else floats in the arena. **Fly through a crate to take it.** The light beam shows it from afar.
+
+| Crate | What it gives |
+| --- | --- |
+| 2 Hunter | Two fast missiles |
+| Swarm | Eight small missiles |
+| Cluster | Bursts into many blasts |
+| Shock | Lightning jumps to jets close by |
+| Inferno | Huge fireball, slow |
+| Armour | 50 armour |
+| Repair | Full health |
+| Flares | Two flares: missiles lose you |
+| Strong gun | Each hit does a third more damage, until you lose this jet |
+
+You can carry up to five missiles and four flares. About 14 seconds after a crate is taken, a new one appears in another place.
+
+All jets fly the same. The one you choose changes only the look.
+
+## 7. Bots
+
+Bots are Easy, Normal or Hard. They fill every empty place.
+
+## 8. Rooms for friends
+
+- **Team Battle**, **With friends**, **Create a room** gives a 5-letter code and a link. Friends open the link or type the code.
+- Up to **8 people** can be in a room, on phones and computers together, at most 4 in a team.
+- Everybody picks a team and a jet. If the team is full, you change places with somebody.
+- Whoever made the room chooses teams, minutes and bots, and presses **Start battle**.
+- A friend who comes while a match is running gets the jet of a bot at once.
+
+## 9. Different from the missions
 
 These things would be unfair between people, so they are off in Team Battle:
 
@@ -92,17 +100,12 @@ These things would be unfair between people, so they are off in Team Battle:
 - the camera that follows a missile, because your own jet can't be hurt during it
 - auto pilot and auto shot
 - M, N, B and V weapons, drones, power-ups and upgrades from the missions
-- changing the weather: each match has one of four (gold sunset, red dusk, moonlight, blood sunset), the same for everybody
+- changing the weather: each match has one of four, the same for everybody
 - pause: in a room the match goes on while your menu is open. Against bots it really stops
 
-The power missile stays, but it takes half of a full jet's health and not all of it.
+The power missile stays, but it takes 50 health and not everything.
 
-## 9. Phone and computer together
-
-- Phones get big buttons for the shop, missiles, flares and nitro.
-- Phones get light aim help: the gun pulls a little towards an enemy who is already close to the sight. A computer steered only with the keyboard gets the same help, one with a mouse doesn't.
-- The player list shows who is on a phone.
-- If this is still unfair in tests, we change the aim help.
+Phones get light aim help: the gun pulls a little towards an enemy who is already close to the sight. A computer steered only with the keyboard gets the same help, one with a mouse doesn't. The player list shows who is on a phone.
 
 ## 10. When the internet is bad
 
@@ -111,36 +114,27 @@ The power missile stays, but it takes half of a full jet's health and not all of
 - If the room owner is away, the next player can start the battles. The owner gets this back when they return.
 - A room closes when everybody has left, after 10 minutes in which nobody does anything, or 45 seconds after the last player has dropped out of a match.
 
-## 10a. How much the free plan allows
+## 11. How much the free plan allows
 
-The free plan of Cloudflare counts messages and time each day, and starts again at midnight UTC (6 in the morning in Bangladesh). Measured in tests:
+The free plan of Cloudflare counts messages and time each day, and starts again at midnight UTC (6 in the morning in Bangladesh). Counted from test matches, for matches that use their whole time:
 
-| People in the room | Matches a day |
-| --- | --- |
-| 2 | about 135 |
-| 4 | about 90 |
+| People in the room | 5 minutes | 10 minutes |
+| --- | --- | --- |
+| 2 | about 325 a day | about 165 a day |
+| 4 | about 165 a day | about 85 a day |
+| 8 | about 80 a day | about 40 a day |
 
-All rooms together share this. Matches against bots cost nothing, because they run on the player's own device. To save, a game says only ten times a second where its jet is, and nothing in the shop or after being shot down. An empty room costs nothing. If a day is used up, nobody pays anything: rooms just open again the next morning.
+All rooms together share this. Most matches end earlier and use less. Matches against bots cost nothing, because they run on the player's own device. An empty room costs nothing. If a day is used up, nobody pays anything: rooms just open again the next morning.
 
-## 11. How it is built
+## 12. How it is built
 
-Three ways were possible:
+A small server on Cloudflare keeps one room: clock, zone, crates, health, missiles, bots and result, so all players see the same. Each player flies their own jet on their own device, and the hits of their gun are counted there, so that nothing feels late. Vercel keeps hosting the game.
 
-1. **A small server for each room (chosen).** It keeps the clock, money, health, bomb, missiles, bots and result, so all players see the same. Each player flies their own jet on their own device, and the hits of their gun are counted there, so that nothing feels late. It runs on Cloudflare.
-2. **Phones and computers talk to each other directly.** No server for the match, but it often fails on mobile data, and the match ends when the host leaves.
-3. **A ready-made game service.** Quicker at the start, but it depends on another company's prices and rules.
+After every change of these rules the server has to be put online again (README, "Team Battle").
 
-Vercel keeps hosting the game. Your missions stay as they are, because Team Battle has its own rules file.
-
-## 12. Order of work
-
-1. Team Battle against bots, on desktop and phone. **Built and played.** After that the bots became easier and a match became 10 minutes.
-2. The server, rooms and link. **Built**, and tested with 2, 3 and 4 players and with slow internet.
-3. You put it online (README, "Team Battle") and play with friends. **Next.**
-
-## 13. Not in the first version
+## 13. Not in this version
 
 - Playing against strangers, ranks and strong protection against cheating
 - Voice and text chat
-- Boats, jet skis and motorbikes. They follow if it goes well with jets
+- Boats, jet skis and motorbikes
 - Team Battle on the CrazyGames site

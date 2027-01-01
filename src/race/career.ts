@@ -5,8 +5,8 @@
 import { store } from "../game/portal";
 import { craftKind, SHIP_JETS } from "../game/vector";
 
-/** sprint: first at the finish. knockout: the last one at every gate is out. clock: alone against the time. run: away from the police. duel: one rival. */
-export type Kind = "sprint" | "knockout" | "clock" | "run" | "duel";
+/** sprint: first at the finish. knockout: the last one at every gate is out. clock: alone against the time. rush: every checkpoint gives a few seconds more, and they must never run out. run: away from the police. duel: one rival. */
+export type Kind = "sprint" | "knockout" | "clock" | "rush" | "run" | "duel";
 export type Skill = 0 | 1 | 2;
 export type Medal = 1 | 2 | 3;
 
@@ -23,6 +23,7 @@ export interface Track {
 
 export const TRACKS: readonly Track[] = [
   { id: "center", name: "Lantern Street", land: "City, then hills", road: 2, from: 15080, to: 11200 },
+  { id: "centerback", name: "Lantern Street, back", land: "Hills, then the city", road: 2, from: 11200, to: 15080 },
   { id: "ridge", name: "High Ridge", land: "Mountain villages", road: 12, from: 1400, to: 6500 },
   { id: "mile", name: "Foundry Mile", land: "Big city", road: -7, from: -18150, to: -13000 },
   { id: "twin", name: "Twin Towns", land: "City and coast hills", road: 9, from: 5700, to: 1300 },
@@ -50,14 +51,16 @@ const rider = (name: string, bike: number, paint: number, nerve: number): Racer 
 export const RACERS = {
   kite: rider("Kite", 2, 0, 0.6),
   marlow: rider("Marlow", 4, 0, 0.5),
-  vex: rider("Vex", 0, 9, 0.95),
+  vex: rider("Vex", 9, 9, 0.95),
   juno: rider("Juno", 5, 0, 0.7),
-  brick: rider("Brick", 3, 0, 0.35),
-  suri: rider("Suri", 0, 0, 0.75),
-  pike: rider("Pike", 1, 0, 0.45),
-  hex: rider("Hex", 5, 4, 0.8),
-  tango: rider("Tango", 2, 7, 0.55),
+  brick: rider("Brick", 7, 0, 0.35),
+  suri: rider("Suri", 10, 0, 0.75),
+  pike: rider("Pike", 6, 0, 0.45),
+  hex: rider("Hex", 11, 4, 0.8),
+  tango: rider("Tango", 8, 0, 0.55),
   nadia: rider("Nadia", 0, 3, 0.65),
+  olu: rider("Olu", 1, 0, 0.5),
+  farah: rider("Farah", 3, 0, 0.4),
 } as const satisfies Record<string, Racer>;
 export type RacerId = keyof typeof RACERS;
 
@@ -69,7 +72,7 @@ export interface Race {
   /** One line for the list: what makes it special. */
   note: string;
   rivals: readonly RacerId[];
-  /** How fast the rivals are, as a share of what the player's bike does without nitro. */
+  /** How fast the rivals are, as a share of what the player's bike does without nitro. In a checkpoint race: how fast the clock wants it to be ridden. */
   pace: number;
   /** How many stars the police begin with, 0 for none. */
   police: number;
@@ -85,7 +88,8 @@ export const CAREER: readonly { name: string; races: readonly Race[] }[] = [
     name: "New in town",
     races: [
       { id: "first", name: "First Light", kind: "sprint", track: "center", note: "Three riders, open roads", rivals: ["pike", "brick", "marlow"], pace: 0.9, police: 0, traffic: 0.5, sky: 8, rep: 200 },
-      { id: "clock1", name: "Ridge Against Time", kind: "clock", track: "ridge", note: "You and the clock", rivals: [], pace: 0.9, police: 0, traffic: 0.5, sky: 6, rep: 250 },
+      { id: "clock1", name: "Against Time", kind: "clock", track: "ridge", note: "You and the clock", rivals: [], pace: 0.9, police: 0, traffic: 0.5, sky: 6, rep: 250 },
+      { id: "rush1", name: "Green Lights", kind: "rush", track: "centerback", note: "Every checkpoint gives you more time", rivals: [], pace: 0.88, police: 0, traffic: 0.5, sky: 3, rep: 250 },
       { id: "knock1", name: "Foundry Knockout", kind: "knockout", track: "mile", note: "The last one at each gate is out", rivals: ["pike", "tango", "brick", "marlow"], pace: 0.94, police: 0, traffic: 0.6, sky: 0, rep: 300 },
       { id: "kite", name: "Duel: Kite", kind: "duel", track: "twin", note: "Beat Kite to be known in town", rivals: ["kite"], pace: 0.98, police: 0, traffic: 0.65, sky: 8, rep: 400 },
     ],
@@ -95,6 +99,7 @@ export const CAREER: readonly { name: string; races: readonly Race[] }[] = [
     races: [
       { id: "heat", name: "Harbour Heat", kind: "sprint", track: "harbour", note: "The police have heard of it", rivals: ["juno", "tango", "suri", "marlow", "pike"], pace: 0.98, police: 1, traffic: 0.65, sky: 6, rep: 350 },
       { id: "run1", name: "Lose Them", kind: "run", track: "pass", note: "Get to the garage before they stop you", rivals: [], pace: 0.84, police: 2, traffic: 0.6, sky: 3, rep: 400 },
+      { id: "rush2", name: "Shift Change", kind: "rush", track: "foundry", note: "Everybody drives home, and the clock runs", rivals: [], pace: 0.83, police: 0, traffic: 0.85, sky: 8, rep: 400 },
       { id: "storm", name: "Storm Bridge", kind: "sprint", track: "storm", note: "Rain, wind and no grip", rivals: ["hex", "nadia", "juno", "brick", "suri"], pace: 0.94, police: 0, traffic: 0.6, sky: 2, rep: 400 },
       { id: "marlow", name: "Duel: Juno", kind: "duel", track: "ridgeback", note: "Silent, electric and very quick", rivals: ["juno"], pace: 1, police: 1, traffic: 0.7, sky: 4, rep: 550 },
     ],
@@ -104,6 +109,7 @@ export const CAREER: readonly { name: string; races: readonly Race[] }[] = [
     races: [
       { id: "knock2", name: "Last One Rolling", kind: "knockout", track: "foundry", note: "Knockout with the police behind you", rivals: ["hex", "suri", "nadia", "juno", "kite"], pace: 1.03, police: 2, traffic: 0.75, sky: 0, rep: 500 },
       { id: "clock2", name: "Red Zone", kind: "clock", track: "harbour", note: "Full streets, hard times to beat", rivals: [], pace: 0.97, police: 0, traffic: 1, sky: 8, rep: 500 },
+      { id: "rush3", name: "Last Seconds", kind: "rush", track: "long", note: "Short of time, with the police behind you", rivals: [], pace: 0.84, police: 2, traffic: 0.75, sky: 0, rep: 600 },
       { id: "run2", name: "Five Stars", kind: "run", track: "long", note: "Everybody with a siren is after you", rivals: [], pace: 0.86, police: 4, traffic: 0.7, sky: 3, rep: 700 },
       { id: "vex", name: "Duel: Vex", kind: "duel", track: "longback", note: "The fastest rider on the coast", rivals: ["vex"], pace: 1.08, police: 3, traffic: 0.75, sky: 8, rep: 1000 },
     ],
@@ -115,6 +121,7 @@ export const KINDS: Record<Kind, { name: string; goal: string }> = {
   sprint: { name: "Sprint", goal: "Finish in the first three" },
   knockout: { name: "Knockout", goal: "Never be last at a gate" },
   clock: { name: "Time trial", goal: "Beat the clock" },
+  rush: { name: "Checkpoints", goal: "Reach each checkpoint before time runs out" },
   run: { name: "Police run", goal: "Reach the garage, don't get caught" },
   duel: { name: "Duel", goal: "Win against one rider" },
 };
@@ -128,12 +135,14 @@ export interface Saved {
   won: Record<string, Medal>;
   /** Best times in seconds. */
   best: Record<string, number>;
+  /** When each checkpoint was passed on that best ride. */
+  splits: Record<string, number[]>;
 }
 
 const KEY = "swatjats.race.v1";
 
 export function loadCareer(): Saved {
-  const fresh: Saved = { skill: 0, rep: 0, won: {}, best: {} };
+  const fresh: Saved = { skill: 0, rep: 0, won: {}, best: {}, splits: {} };
   try {
     const old = JSON.parse(store.getItem(KEY) ?? "null") as Partial<Saved> | null;
     if (!old) return fresh;
@@ -144,6 +153,7 @@ export function loadCareer(): Saved {
       rep: Math.max(0, Math.round(Number(old.rep) || 0)),
       won: known(old.won, (v) => v === 1 || v === 2 || v === 3) as Record<string, Medal>,
       best: known(old.best, (v) => v > 0 && Number.isFinite(v)),
+      splits: Object.fromEntries(Object.entries((old.splits ?? {}) as Record<string, unknown>).filter((e): e is [string, number[]] => Array.isArray(e[1]) && e[1].every((v) => typeof v === "number" && v > 0))),
     };
   } catch {
     return fresh;
@@ -158,14 +168,14 @@ export function saveCareer(s: Saved): void {
   }
 }
 
-/** Open are all races already won, and the first one after them. */
+/** Open are all races up to the last one won, and the one after it. A race that was added later shuts nothing. */
 export const openRaces = (s: Saved): number => {
-  const i = RACES.findIndex((r) => !s.won[r.id]);
-  return i < 0 ? RACES.length : i + 1;
+  const last = RACES.reduce((n, r, i) => (s.won[r.id] ? i + 1 : n), 0);
+  return Math.min(RACES.length, last + 1);
 };
 
 /** Writes down a result. Returns the new record of everything, and how much of a name it made. */
-export function enter(s: Saved, race: Race, medal: Medal | 0, time: number, style: number): { saved: Saved; rep: number; record: boolean; opens: Race | null } {
+export function enter(s: Saved, race: Race, medal: Medal | 0, time: number, style: number, splits: readonly number[]): { saved: Saved; rep: number; record: boolean; opens: Race | null } {
   const real = RACES.includes(race);
   const before = openRaces(s);
   const old = s.won[race.id];
@@ -179,6 +189,7 @@ export function enter(s: Saved, race: Race, medal: Medal | 0, time: number, styl
     rep: s.rep + rep,
     won: medal && real ? { ...s.won, [race.id]: Math.min(medal, old ?? 3) as Medal } : s.won,
     best: record ? { ...s.best, [race.id]: Math.round(time * 100) / 100 } : s.best,
+    splits: record ? { ...s.splits, [race.id]: splits.map((t) => Math.round(t * 100) / 100) } : s.splits,
   };
   const now = openRaces(saved);
   return { saved, rep, record, opens: now > before ? (RACES[now - 1] ?? null) : null };
@@ -188,8 +199,8 @@ export function enter(s: Saved, race: Race, medal: Medal | 0, time: number, styl
 export function quickRace(track: string, kind: Kind, police: boolean, skill: Skill): Race {
   const list = (Object.keys(RACERS) as RacerId[]).sort(() => Math.random() - 0.5);
   return {
-    id: `quick-${track}-${kind}`, name: trackOf(track).name, kind, track, note: "", rivals: kind === "clock" || kind === "run" ? [] : list.slice(0, kind === "duel" ? 1 : 5),
-    pace: 0.96 + skill * 0.02, police: police || kind === "run" ? 2 : 0, traffic: 0.7, sky: [8, 6, 0, 3, 4, 2][Math.floor(Math.random() * 6)], rep: 100,
+    id: `quick-${track}-${kind}`, name: trackOf(track).name, kind, track, note: "", rivals: kind === "clock" || kind === "run" || kind === "rush" ? [] : list.slice(0, kind === "duel" ? 1 : 5),
+    pace: kind === "rush" ? 0.83 : 0.96 + skill * 0.02, police: police || kind === "run" ? 2 : 0, traffic: 0.7, sky: [8, 6, 0, 3, 4, 2][Math.floor(Math.random() * 6)], rep: 100,
   };
 }
 
@@ -202,12 +213,23 @@ export interface Placed {
   out: boolean;
 }
 
+/** A checkpoint passed: when, and how many seconds later (+) or earlier (-) than what it is measured with. */
+export interface Split {
+  time: number;
+  gap: number | null;
+}
+
 export interface RaceResult {
   won: boolean;
   medal: Medal | 0;
   place: number;
   of: number;
   time: number;
+  splits: Split[];
+  /** What the gaps are measured with: "your best", "gold", or the name of a rider. */
+  to: string;
+  /** Seconds that were left in a checkpoint race. */
+  left: number;
   /** Why it ended early. */
   why: "" | "caught" | "out" | "time";
   list: Placed[];
@@ -240,6 +262,15 @@ export interface RaceHud {
   /** Everybody in the order they ride in, with metres to the player. */
   order: Array<{ name: string; me: boolean; gap: number; out: boolean }>;
   gates: number[];
+  /** Checkpoint race: seconds left until the next one, and how many the last one gave. */
+  left: number | null;
+  more: number;
+  /** All checkpoints so far; the last one is shown large for as long as `fresh` is set. */
+  splits: Split[];
+  to: string;
+  fresh: boolean;
+  /** The best time so far, 0 for none. */
+  best: number;
   focus: number;
   focused: boolean;
   nitro: number;

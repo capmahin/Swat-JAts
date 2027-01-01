@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { roadX } from "../game3d/roads";
+import { CLOCK } from "../race/clock";
 import {
   CAREER, KINDS, loadCareer, MEDALS, metres, openRaces, quickRace, RACERS, RACES, saveCareer, TRACKS, trackOf,
-  type Kind, type Medal, type Race, type RaceHud, type RaceResult, type Skill, type Track,
+  type Kind, type Medal, type Race, type RaceHud, type RaceResult, type Skill, type Split, type Track,
 } from "../race/career";
 import { SHIP_JETS } from "../game/vector";
 import "../race.css";
@@ -14,7 +15,12 @@ function press(action: () => void): (event: MouseEvent<HTMLButtonElement>) => vo
   };
 }
 
-const clock = (s: number): string => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+/** Minutes, seconds and parts of a second, cut off and never rounded up to a minute of 60. */
+const clock = (s: number, places: 1 | 2 = 2): string => {
+  const n = Math.floor(s * 10 ** places + 1e-6) / 10 ** places;
+  return `${Math.floor(n / 60)}:${(n % 60).toFixed(places).padStart(places + 3, "0")}`;
+};
+const ahead = (gap: number): string => `${gap > 0 ? "+" : "−"}${Math.abs(gap).toFixed(2)}`;
 const nth = (n: number): string => (["st", "nd", "rd"][n - 1] ?? "th");
 const SKILLS = [[0, "Easy"], [1, "Normal"], [2, "Hard"]] as const;
 
@@ -71,7 +77,7 @@ function Choice<T>({ name, value, options, onPick }: { name: string; value: T; o
   );
 }
 
-/** Before a race: the twelve of the career, or one of your own. */
+/** Before a race: those of the career, or one of your own. */
 export function RaceLobby({ bike, picture, touch, onStart, onClose }: { bike: number; picture?: string; touch: boolean; onStart: (race: Race, skill: Skill) => void; onClose: () => void }): ReactNode {
   const [saved, setSaved] = useState(loadCareer);
   const open = openRaces(saved);
@@ -151,6 +157,7 @@ export function RaceLobby({ bike, picture, touch, onStart, onClose }: { bike: nu
             <dl>
               <div><dt>Road</dt><dd>{quick ? track.land : `${track.name.replace(", back", "")}, ${(metres(track) / 1000).toFixed(1)} km`}</dd></div>
               {quick ? <div><dt>Length</dt><dd>{(metres(track) / 1000).toFixed(1)} km</dd></div> : null}
+              {(quick ? kind : race.kind) === "rush" ? <div><dt>Time</dt><dd>Each checkpoint adds seconds</dd></div> : null}
               {quick ? null : <div><dt>Police</dt><dd><Stars n={race.police} /></dd></div>}
               {quick || race.rivals.length === 0 ? null : <div><dt>Against</dt><dd>{race.rivals.slice(0, many(5)).map((id) => RACERS[id].name).join(", ")}</dd></div>}
               {!quick && won ? <div><dt>Your best</dt><dd>{saved.best[race.id] ? clock(saved.best[race.id]) : ""} <Disc medal={won} size={18} /></dd></div> : null}
@@ -193,10 +200,35 @@ const KEYS: ReadonlyArray<readonly [string, string]> = [
   ["C", "camera"],
 ];
 
+/** The running clock. It writes its own digits for every picture, so that the rest of the screen can stay as it is. */
+function Clock({ left, places }: { left?: boolean; places: 1 | 2 }): ReactNode {
+  const ref = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    let id = 0;
+    let shown = "";
+    const tick = (): void => {
+      id = requestAnimationFrame(tick);
+      const text = left ? (CLOCK.left ?? 0).toFixed(places) : clock(CLOCK.time, places);
+      if (text !== shown && ref.current) ref.current.textContent = shown = text;
+    };
+    tick();
+    return () => cancelAnimationFrame(id);
+  }, [left, places]);
+  return <span ref={ref} className={left ? "is-left" : ""} />;
+}
+
+/** What the last checkpoint was worth: seconds to the best of the others, to the own record, or to gold. */
+function Gap({ s, to }: { s: Split; to: string }): ReactNode {
+  return s.gap === null ? null : <b className={s.gap > 0 ? "is-late" : "is-early"}>{ahead(s.gap)}<small>{to === "gold" ? "to gold" : to === "your best" ? "to your best" : to}</small></b>;
+}
+
 /** Who is where, over the picture of the race. */
 export function RaceStatus({ r, touch }: { r: RaceHud; touch: boolean }): ReactNode {
   const field = r.along.length > 1 || r.kind === "sprint" || r.kind === "duel" || r.kind === "knockout";
-  const timed = r.kind === "clock" || r.kind === "run";
+  const timed = r.kind === "clock" || r.kind === "run" || r.kind === "rush";
+  const rush = r.left !== null;
+  const low = rush && r.stage === "go" && r.left! <= 6;
+  const split = r.splits[r.splits.length - 1];
   const last = r.kind === "knockout" && r.stage === "go" && r.place === r.of && r.of > 1;
   const starting = r.stage === "count" && r.count <= 3;
   return (
@@ -217,8 +249,25 @@ export function RaceStatus({ r, touch }: { r: RaceHud; touch: boolean }): ReactN
         </div>
       ) : null}
 
+      {field || touch ? null : (
+        <ol className="rc-splits" aria-label="Checkpoints">
+          {[...r.gates, 1].map((g, i) => {
+            const s = r.splits[i];
+            return (
+              <li key={g} className={s ? "" : i === r.splits.length ? "is-next" : "is-open"}>
+                <span>{g === 1 ? "Finish" : i + 1}</span>
+                <i>{s ? clock(s.time) : ""}</i>
+                {s && s.gap !== null ? <b className={s.gap > 0 ? "is-late" : "is-early"}>{ahead(s.gap)}</b> : <b />}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+
       <div className="rc-top">
-        <p className="rc-time">{clock(r.time)}</p>
+        <div className={`rc-time ${rush ? "is-rush" : ""} ${low ? "is-low" : ""}`}>
+          {rush ? <><Clock left places={touch ? 1 : 2} /><small><Clock places={1} /></small></> : <Clock places={touch ? 1 : 2} />}
+        </div>
         <div className="rc-way" role="img" aria-label={`${Math.round((r.along[0] ?? 0) * 100)} percent of the way`}>
           <i style={{ transform: `scaleX(${r.along[0] ?? 0})` }} />
           {r.gates.map((g) => <em key={g} className={g < (r.along[0] ?? 0) ? "is-past" : ""} style={{ left: `${g * 100}%` }} />)}
@@ -226,8 +275,16 @@ export function RaceStatus({ r, touch }: { r: RaceHud; touch: boolean }): ReactN
         </div>
         {last ? (
           <p className="rc-goal is-last">You are last: pass somebody before the gate</p>
+        ) : r.fresh && split && r.kind !== "knockout" ? (
+          <p key={r.splits.length} className="rc-split" role="status">
+            <span>{r.splits.length} of {r.gates.length + 1}</span>
+            {rush ? <em>+{r.more.toFixed(1)} s</em> : <i>{clock(split.time)}</i>}
+            <Gap s={split} to={r.to} />
+          </p>
         ) : timed && r.medal ? (
-          <p className="rc-goal"><Disc medal={r.medal} size={17} /> {r.limit > 0 ? <>{MEDALS[r.medal]} for {r.limit.toFixed(1)} s</> : "Reach the garage"}</p>
+          <p className="rc-goal"><Disc medal={r.medal} size={17} /> {r.medal === 3 && r.kind !== "clock" ? (rush ? "Reach the finish" : "Reach the garage") : <>{MEDALS[r.medal]} for {r.limit.toFixed(1)} s</>}</p>
+        ) : r.best > 0 && !timed ? (
+          <p className="rc-goal">Your best {clock(r.best)}</p>
         ) : null}
       </div>
 
@@ -284,8 +341,9 @@ export function RacePause({ r, touch, onResume, onAgain, onLeave }: { r: RaceHud
 function verdict(r: RaceResult, kind: Kind): string {
   if (r.why === "caught") return "Caught";
   if (r.why === "out") return "Knocked out";
-  if (r.why === "time") return "Too slow";
+  if (r.why === "time") return kind === "rush" ? "Time is up" : "Too slow";
   if (kind === "run") return "You got away";
+  if (kind === "rush") return r.medal ? "In time" : "Time is up";
   if (kind === "clock") return r.medal ? `${MEDALS[r.medal]} time` : "Not fast enough";
   return r.place === 1 ? "You win" : `${r.place}${nth(r.place)} place`;
 }
@@ -317,6 +375,7 @@ export function RaceOver({ r, touch, onNext, onAgain, onList }: { r: RaceHud; to
   if (!shown) return <p className="rc-finish" role="status">{title}</p>;
   const facts: Array<[string, string]> = [
     ["Time", s.why ? "–" : clock(s.time)],
+    ...(r.kind === "rush" ? [["Time left", `${s.left.toFixed(1)} s`] as [string, string]] : []),
     ["Top speed", `${s.top} km/h`],
     ["Near misses", String(s.near)],
     ["Longest jump", s.jump ? `${s.jump} m` : "–"],
@@ -333,7 +392,7 @@ export function RaceOver({ r, touch, onNext, onAgain, onList }: { r: RaceHud; to
           </div>
           <p className="rc-rep"><b>+{s.rep}</b> respect</p>
         </div>
-        <div className={`rc-result ${s.list.length > 1 ? "" : "is-alone"}`}>
+        <div className={`rc-result ${s.list.length > 1 ? "" : s.splits.length ? "is-timed" : "is-alone"}`}>
           {s.list.length > 1 ? (
             <table>
               <thead className="sr-only"><tr><th scope="col">Place</th><th scope="col">Rider</th><th scope="col">Bike</th><th scope="col">Time</th></tr></thead>
@@ -344,6 +403,19 @@ export function RaceOver({ r, touch, onNext, onAgain, onList }: { r: RaceHud; to
                     <th scope="row">{p.name}</th>
                     <td>{p.bike}</td>
                     <td>{p.time === null ? (p.out ? "out" : "") : clock(p.time)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : s.splits.length ? (
+            <table>
+              <thead className="sr-only"><tr><th scope="col">Checkpoint</th><th scope="col">Time</th><th scope="col">Difference {s.to}</th></tr></thead>
+              <tbody>
+                {s.splits.map((p, i) => (
+                  <tr key={i}>
+                    <td>{i + 1}</td>
+                    <th scope="row">{clock(p.time)}</th>
+                    <td className={p.gap === null ? "" : p.gap > 0 ? "is-late" : "is-early"}>{p.gap === null ? "" : `${ahead(p.gap)} to ${s.to}`}</td>
                   </tr>
                 ))}
               </tbody>
@@ -373,7 +445,7 @@ export function raceAfter(id: string): Race | null {
 /** A moment of a race for the rehearsal behind the cover. */
 export function raceSample(step: number): RaceHud {
   return {
-    id: "", name: "Ready", kind: step === 2 ? "clock" : "knockout", stage: step === 1 ? "count" : "go", count: 2, place: step, of: 4, time: step === 2 ? 0.5 : 40, medal: step === 2 ? 1 : 0, limit: 9, along: [0.4, 0.3, 0.6, 0.8],
-    order: ["Ada", "You", "Ben", "Cleo"].map((name, i) => ({ name, me: i === 1, gap: 20 - i * 20, out: i === 3 })), gates: [0.33, 0.66], focus: step / 3, focused: step === 3, nitro: step / 3, burning: step === 2, jump: true, heat: 2, caught: step === 3 ? 0.5 : 0, hint: step === 3 ? "WRONG WAY" : "",
+    id: "", name: "Ready", kind: step === 2 ? "rush" : step === 3 ? "sprint" : "knockout", stage: step === 1 ? "count" : "go", count: 2, place: step, of: 4, time: step === 2 ? 0.5 : 40, medal: step === 2 ? 1 : 0, limit: 9, along: [0.4, 0.3, 0.6, 0.8],
+    order: ["Ada", "You", "Ben", "Cleo"].map((name, i) => ({ name, me: i === 1, gap: 20 - i * 20, out: i === 3 })), gates: [0.33, 0.66], left: step === 2 ? 4 : null, more: 12, splits: step > 1 ? [{ time: 21.4, gap: -0.6 }] : [], to: "gold", fresh: step > 1, best: 0, focus: step / 3, focused: step === 3, nitro: step / 3, burning: step === 2, jump: true, heat: 2, caught: step === 3 ? 0.5 : 0, hint: step === 3 ? "WRONG WAY" : "",
   };
 }

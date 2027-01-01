@@ -6,7 +6,9 @@ import * as THREE from "three";
 import type { ShipColorway } from "../game/vector";
 import type { BoatRig } from "./boat";
 import { detail } from "./detail";
+import { cricket, imp, mesa } from "./dirtbikes";
 import { baron, dune, nomad, rosso, vipera, volt, type Lamp, type Machine, merged } from "./motorbikes";
+import { apex, margrave, marlin } from "./racebikes";
 import { KINDS, type G, type Made, type P, type Welded } from "./plate";
 import { Rider, wear, type Helm, type Motion } from "./rider";
 import { castOf, DIALS, FORM, GAUGES, lacquer, LIVERY, type Shape } from "./shipyard";
@@ -54,7 +56,7 @@ export interface CycleRig extends BoatRig {
   stop: THREE.Vector3;
 }
 
-const YARD: Record<string, () => Machine> = { mb1: rosso, mb2: dune, mb3: vipera, mb4: nomad, mb5: baron, mb6: volt };
+const YARD: Record<string, () => Machine> = { mb1: rosso, mb2: dune, mb3: vipera, mb4: nomad, mb5: baron, mb6: volt, mb7: cricket, mb8: mesa, mb9: imp, mb10: apex, mb11: margrave, mb12: marlin };
 
 interface Paint {
   /** Colours it leaves the factory in, worn with the first skin. */
@@ -76,6 +78,12 @@ const PAINT: Record<string, Paint> = {
   mb4: { trim: ["#ece9df", "#1b4fa6", "#d3141b", "#15181d"], glow: "#9fd4ff", frame: "#c8151b", takes: 1, sweep: [-1.3, 0.7, 0.5, 2.2], line: [2.02, 0.03], suit: "#5d6156", shell: 0 },
   mb5: { trim: ["#3c0c13", "#d9b25e", "#d9b25e", "#f3e3bd"], glow: "#ffcf8a", frame: "#0d0e11", takes: 0, sweep: [-0.62, 0.5, 0.05, 2.2], line: [2.08, 0.018], suit: "#241a16", shell: 0 },
   mb6: { trim: ["#dfe5ec", "#14171d", "#19d8f0", "#19d8f0"], glow: "#48e4ff", frame: "#16191f", takes: 1, sweep: [-0.5, -0.8, 0.46, 1.7], line: [0.5, 0.03], suit: "#171b22", shell: 0 },
+  mb7: { trim: ["#12a58c", "#f4f2ea", "#14161a", "#ff7a1a"], glow: "#7dffe0", frame: "#eef0ec", takes: 1, sweep: [-0.7, -0.9, 0.5, 2.2], line: [1.7, 0.03], suit: "#eceae2", shell: 0 },
+  mb8: { trim: ["#e7dfcc", "#0c5f73", "#ff5a1c", "#15181d"], glow: "#8fe6ff", frame: "#0c5f73", takes: 1, sweep: [-0.9, 0.9, 0.45, 2.1], line: [1.5, 0.035], suit: "#4b5560", shell: 0 },
+  mb9: { trim: ["#8a1496", "#f4f2ea", "#ffd52e", "#16181c"], glow: "#ff9ae8", frame: "#ffd52e", takes: 2, sweep: [-0.6, -0.8, 0.48, 2.2], line: [2.3, 0.025], suit: "#1c1a26", shell: 0 },
+  mb10: { trim: ["#0f57d0", "#f2f4f7", "#ff3b1f", "#f5d020"], glow: "#7db8ff", frame: "#1a1c22", takes: 1, sweep: [-1.0, 0.8, 0.45, 1.5], line: [1.1, 0.045], suit: "#102a66", shell: 0 },
+  mb11: { trim: ["#0f3d2b", "#eadfc2", "#d9b25e", "#eadfc2"], glow: "#ffe0a0", frame: "#c9cdd2", takes: 1, sweep: [-0.3, 0.3, 0.3, 2.3], line: [2.34, 0.02], suit: "#2a1c14", shell: 1 },
+  mb12: { trim: ["#c6ced6", "#10233c", "#ff7a1a", "#10233c"], glow: "#ffb070", frame: "#14171c", takes: 1, sweep: [-0.8, 0.6, 0.4, 1.9], line: [1.28, 0.03], suit: "#15181f", shell: 0 },
 };
 
 const machines = new Map<string, Machine>();

@@ -75,6 +75,8 @@ export interface HudState {
   plan: string[];
   /** Normalized radar contacts around the player. */
   blips: Array<{ x: number; y: number; k: number }>;
+  /** Circles on the radar, in the same measure: the zone of Team Battle, and where it closes to. */
+  rings?: Array<{ x: number; y: number; r: number }>;
   /** Current story act (1–4). */
   act: number;
   /** Current radio transmission shown as an in-flight comms toast. */

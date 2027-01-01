@@ -126,6 +126,12 @@ const FLEET: readonly Vessel[] = [
   bike("mb4", [10, 38, 60, 82], 1.1, 8.6, [0, 1.58, 0.18], 1.0, { grip: [12, 7.4], pull: [13, 14], brake: 22, lean: 0.8, flick: 4.6, wheelie: 1.1, soft: 1.6, wheel: 0.33 }, 1.06),
   bike("mb5", [10, 40, 63, 86], 1.0, 6.2, [0, 1.38, 0.34], 0.72, { grip: [12, 4.6], pull: [13, 9], brake: 20, lean: 0.72, flick: 3.6, wheelie: 0.8, soft: 1, wheel: 0.33 }, 1.05),
   bike("mb6", [12, 48, 78, 104], 1.35, 6.8, [0, 1.34, 0.14], 2.2, { grip: [15, 4.6], pull: [19, 11], brake: 27, lean: 0.95, flick: 5.4, wheelie: 1.2, soft: 1, wheel: 0.31 }),
+  bike("mb7", [9, 33, 53, 73], 1.25, 11.5, [0, 1.58, 0.12], 1.78, { grip: [10.5, 9], pull: [15, 17], brake: 20, lean: 0.8, flick: 6.7, wheelie: 1.8, soft: 2, wheel: 0.335 }),
+  bike("mb8", [10, 38, 61, 84], 1.1, 9.4, [0, 1.58, 0.2], 1.12, { grip: [11.5, 8.4], pull: [13, 15], brake: 21, lean: 0.8, flick: 4.8, wheelie: 1.2, soft: 1.8, wheel: 0.345 }, 1.08),
+  bike("mb9", [10, 40, 64, 87], 1.25, 8.2, [0, 1.52, 0.1], 1.36, { grip: [14.5, 5.8], pull: [17, 12], brake: 25, lean: 0.92, flick: 7, wheelie: 1.9, soft: 1.3, wheel: 0.305 }),
+  bike("mb10", [12, 49, 80, 105], 1.2, 6.2, [0, 1.3, 0.1], 1.66, { grip: [16.5, 3.8], pull: [17, 8], brake: 29, lean: 1.03, flick: 5.7, wheelie: 1.1, soft: 0.8, wheel: 0.315 }),
+  bike("mb11", [11, 42, 67, 90], 1.1, 6.6, [0, 1.32, 0.12], 1.06, { grip: [13.5, 4.8], pull: [14.5, 9.5], brake: 22, lean: 0.9, flick: 5.9, wheelie: 1.1, soft: 1.1, wheel: 0.33 }),
+  bike("mb12", [12, 50, 83, 110], 1.3, 5.8, [0, 1.3, 0.14], 1.24, { grip: [13.5, 4], pull: [18, 9], brake: 25, lean: 0.88, flick: 4.1, wheelie: 0.9, soft: 0.9, wheel: 0.325 }, 1.08),
 ];
 
 /** The numbers of a craft by its id, or null for everything that flies. */

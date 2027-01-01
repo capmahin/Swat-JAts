@@ -35,15 +35,15 @@ import { FIRST_BOAT, vesselOf, type Vessel } from "./fleet";
 import { Buoyancy } from "./buoyancy";
 import { disposeRazorfin, Razorfin } from "./razorfin";
 import { Surf } from "./surf";
+import { Falls } from "./falls";
 import { Debris, Vortices } from "./flow";
 import { detail } from "./detail";
 import { Tour } from "./tour";
 import { Battle, ME } from "./battle";
-import { Land, RINGS } from "../battle/place";
-import { SHOP, type Item } from "../battle/rules";
+import { Land } from "../battle/place";
 import type { Settings } from "../battle/room";
 import type { Race as RacePlan, Skill } from "../race/career";
-import { circle } from "../battle/wings";
+import { GROUND } from "../battle/wings";
 import { ASSIST, Race } from "./race";
 import { LANES } from "./roads";
 import { BIKE_SCALE, cycleEye, disposeCycles, stand } from "./cycle";
@@ -73,6 +73,8 @@ const MISSILE_INTERVAL = [0, 2.7, 2.15, 1.75, 1.4, 1.1, 0.9, 0.72];
 const CD = { scatter: 1.45, nova: 6.5, barrage: 5, thunder: 11.5 };
 const CRUISE = 150;
 const CEILING = 1250;
+/** How far the radar reaches. */
+const RADAR = 1600;
 /** Seconds of nitro in a full tank, and seconds to fill it again. In a race it takes longer: bold riding fills it faster. */
 const NITRO = { burn: 4.5, fill: 6, race: 15 };
 /** How long the missile camera stays on the blast. */
@@ -466,9 +468,8 @@ export class Flight3D {
   private battle: Battle | null = null;
   private own: { jet: number; color: number } | null = null;
   private arena: Land | null = null;
-  /** The way the jet lay when it left the circle in a ring, and how much of the turn to its new way is left. */
-  private readonly lay0 = new THREE.Quaternion();
-  private swing = 0;
+  /** Jets that have been shot down and are still in the air. */
+  private readonly falls: Falls;
   /** Kept so that its shaders stay built. */
   private spareFin: Razorfin | null = null;
   /** A carbon deck, a foam deck with a rider, and the mahogany boat: together they use every paint of the fleet. */
@@ -493,6 +494,8 @@ export class Flight3D {
   private camYaw = 0;
   private camY = 0;
   private camTilt = 0;
+  /** How far the camera has moved back from the place where the jet was lost, 0 to 1. */
+  private camBack = 0;
   /** Share of its full distance the camera has behind a bike, before a wall. */
   private camRoom = 1;
   private ashore = false;
@@ -753,6 +756,7 @@ export class Flight3D {
     );
     this.novaBall.visible = false;
     this.ship = new Buoyancy((x, z, skim) => this.world.seaHeight(x, z, this.time, skim), groundHeight);
+    this.falls = new Falls(this.fx, (x, z) => this.floorAt(x, z).y);
     this.surf = new Surf(this.fx, this.world.wake, (x, z) => this.world.seaHeight(x, z, this.time));
     this.fx.lightFrom(this.world.shared);
     this.vortices = new Vortices(this.world.shared);
@@ -1797,7 +1801,7 @@ export class Flight3D {
     this.score = this.chainCount = this.totalKills = this.bossKills = this.xp = this.shots = this.hits = this.runTime = 0;
     this.wings = 0;
     this.drones.show(0);
-    this.overdrive = this.ghost = this.magnet = this.charge = this.hurt = this.gold = this.invuln = this.evadeT = this.burn = this.swing = 0;
+    this.overdrive = this.ghost = this.magnet = this.charge = this.hurt = this.gold = this.invuln = this.evadeT = this.burn = 0;
     this.burning = this.wantedBoost = this.autoFly = this.autoShot = this.nightOn = this.charged = false;
     this.nitro = this.gLoad = 1;
     this.hull = this.maxHull = 4;
@@ -1806,7 +1810,8 @@ export class Flight3D {
     this.setPhase("playing");
     this.arena ??= new Land(groundHeight);
     this.battle = new Battle({
-      scene: this.scene, camera: this.camera, hangar: this.hangar, fx: this.fx, sfx: this.sfx, mine: this.myTracers, theirs: this.foeTracers, rockets: this.rockets, carriers: this.carriers, beads: this.beads, pos: this.pos,
+      scene: this.scene, camera: this.camera, hangar: this.hangar, fx: this.fx, sfx: this.sfx, mine: this.myTracers, theirs: this.foeTracers, rockets: this.rockets, carriers: this.carriers, beads: this.beads, pos: this.pos, falls: this.falls,
+      own: () => this.craft.root,
       flames: (c, power) => this.flames(c, power),
       boom: (at, size, color, drift) => this.boom(at, size, color, drift),
       bolt: (from, to, width, life) => this.lightning(from, to, width, life),
@@ -1845,7 +1850,6 @@ export class Flight3D {
     if (this.own) this.setShip(this.own.jet, this.own.color);
     this.own = null;
     this.rackT.fill(0);
-    this.swing = 0;
   }
 
   /** The enemies, as the sights, the lock and the cockpit know them. */
@@ -1859,12 +1863,12 @@ export class Flight3D {
     }) as unknown as Foe);
   }
 
-  /** Everything that only the last place or the last round had goes away. */
+  /** Everything that only the last place or the last jet had goes away. */
   private battleCut(far: boolean): void {
     this.camReady = false;
     this.vortices.clear();
-    this.swing = 0;
     if (!far) return;
+    this.falls.drop(this.craft.root);
     this.fx.clear();
     this.debris.clear();
     this.bolts = [];
@@ -1884,7 +1888,7 @@ export class Flight3D {
     this.settling = true;
   }
 
-  /** In the shop, and when the match is over, the jet is where the room has put it. */
+  /** Before the fight, and while a bot flies it, the jet is where the room has put it. */
   private battlePose(): void {
     const w = this.battle!.mine;
     this.pos.set(w.at.x, w.at.y, w.at.z);
@@ -1900,13 +1904,6 @@ export class Flight3D {
       return true;
     }
     const { match } = b.room;
-    const slot = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
-    if (match.stage === "buy") {
-      if (slot) this.battleBuy(SHOP[Number(slot[1]) - 1]?.id);
-      if (e.code === "Backspace") this.battleUndo();
-      if (e.code === "Enter") this.battleReady();
-      return true;
-    }
     if (match.stage === "over" && e.code === "Enter") {
       this.battleAgain();
       return true;
@@ -1918,35 +1915,6 @@ export class Flight3D {
     if (e.code === "KeyE") this.battleFlares();
     // What the missions have and a battle has not.
     return ["KeyE", "KeyG", "KeyM", "KeyN", "KeyB", "KeyV", "KeyJ", "KeyQ", "KeyT", "KeyY", "KeyZ", "Enter"].includes(e.code);
-  }
-
-  public battleBuy(item: Item | undefined): void {
-    const match = this.battle?.room.match;
-    if (!match || !item || this.phase !== "playing" || this.battle!.loading) return;
-    const no = match.refusal(match.seats[ME], item);
-    if (this.battle!.room.buy(ME, item)) {
-      // The new missile is the one that flies first.
-      const i = RACK.findIndex((r) => r.id === item);
-      if (i >= 0) this.rackPick = i;
-      this.sfx.play("powerup");
-    } else {
-      this.sfx.play("static");
-      if (no) this.tell(no.toUpperCase(), "#ffb09a");
-    }
-    this.hud(true);
-  }
-
-  public battleUndo(): void {
-    if (this.battle?.room.undo(ME)) this.sfx.play("ui");
-    this.hud(true);
-  }
-
-  public battleReady(): void {
-    const match = this.battle?.room.match;
-    if (!match || this.phase !== "playing" || this.battle!.loading || match.stage !== "buy" || match.seats[ME].ready) return;
-    this.battle!.room.ready(ME);
-    this.sfx.play("gate");
-    this.hud(true);
   }
 
   public battleFlares(): void {
@@ -1989,12 +1957,9 @@ export class Flight3D {
     for (const [i, r] of RACK.entries()) this.rackT[i] = seat.pack.rack[r.id] > 0 ? 0 : r.reload;
     if (seat.alive && b.free) {
       this.fly(dt);
-      if (!w.circling) {
-        Object.assign(w.at, { x: this.pos.x, y: this.pos.y, z: this.pos.z });
-        Object.assign(w.way, { x: this.fwd.x, y: this.fwd.y, z: this.fwd.z });
-        [w.speed, w.roll, w.turn] = [this.speed, this.roll, 0];
-      }
-      [w.yaw, w.pitch, w.stickX, w.stickY, w.burning, w.nitro] = [this.yaw, this.pitch, this.steerX, this.steerY, this.burning, this.nitro];
+      Object.assign(w.at, { x: this.pos.x, y: this.pos.y, z: this.pos.z });
+      Object.assign(w.way, { x: this.fwd.x, y: this.fwd.y, z: this.fwd.z });
+      Object.assign(w, { yaw: this.yaw, pitch: this.pitch, roll: this.roll, speed: this.speed, stickX: this.steerX, stickY: this.steerY, burning: this.burning, nitro: this.nitro });
       this.battleGuns(b, dt);
     }
     b.update(dt, this.time);
@@ -2006,10 +1971,11 @@ export class Flight3D {
       f.dir.set(e.way.x, e.way.y, e.way.z);
       f.speed = e.speed;
       f.hp = s.alive ? s.health : 0;
-      f.hidden = !s.alive || match.stage === "buy" || !b.seen(f.seat);
+      f.hidden = !s.alive || match.stage === "ready" || !b.seen(f.seat);
     }
+    const { root } = this.craft;
     if (this.alive && !seat.alive) {
-      this.craft.root.visible = false;
+      if (!this.falls.has(root)) root.visible = false;
       this.sfx.setThrust(0);
       this.release();
       this.lock = this.pinned = null;
@@ -2019,15 +1985,17 @@ export class Flight3D {
     this.hull = seat.alive ? Math.max(1, Math.ceil(seat.health / 25)) : 4;
     if (seat.alive && !b.free) {
       this.battlePose();
-      this.craft.root.visible = true;
+      root.visible = true;
       this.flames(this.craft, 1);
       this.sfx.setThrust(0.3, 0);
       this.burn = 0;
     } else if (!seat.alive) {
-      this.deadT += dt;
       this.burn = 0;
-      // First a moment at the place where it happened.
-      if (this.deadT < 1.6) this.speed = 40;
+      // All the way down, and then a moment at the place where it happened.
+      if (this.falls.has(root)) {
+        this.pos.copy(root.position);
+        this.deadT = 0;
+      } else if ((this.deadT += dt) < 1.3) this.speed = 60;
       else {
         [this.yaw, this.pitch, this.roll, this.speed] = b.follow(this.time, this.pos);
         this.e.set(this.pitch, this.yaw, this.roll);
@@ -2036,29 +2004,6 @@ export class Flight3D {
       }
     }
     this.drawBolts(dt);
-  }
-
-  /** Inside a ring with work to do the jet flies round by itself. The stick, or the mouse, only turns the view and the gun. */
-  private orbit(ring: number, dt: number): void {
-    const w = this.battle!.mine;
-    if (!w.circling) Object.assign(w.way, { x: this.fwd.x, y: this.fwd.y, z: this.fwd.z });
-    w.speed = this.speed;
-    circle(w, RINGS[ring], dt);
-    this.yaw -= this.steerX * 1.75 * dt;
-    this.pitch = clamp(this.pitch + this.steerY * 1.4 * dt, -1.05, 1.05);
-    this.speed = w.speed;
-    this.roll = w.roll;
-    this.pos.set(w.at.x, w.at.y, w.at.z);
-    this.fwd.set(-Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), -Math.cos(this.yaw) * Math.cos(this.pitch));
-    this.vel.set(w.way.x, w.way.y, w.way.z).multiplyScalar(w.speed);
-    this.battle!.attitude(w, this.craft.root.quaternion);
-    this.craft.root.position.copy(this.pos);
-    this.craft.root.visible = true;
-    this.lay0.copy(this.craft.root.quaternion);
-    this.swing = 1;
-    this.gLoad += (2.2 - this.gLoad) * Math.min(1, dt * 4);
-    this.sfx.setThrust(0.2, this.burn);
-    this.flames(this.craft, 0.7);
   }
 
   /** The gun, the power missile and the lock of a battle. */
@@ -2287,6 +2232,7 @@ export class Flight3D {
   }
 
   private clearField(): void {
+    this.falls.clear();
     for (const f of this.foes) this.dropFoe(f);
     for (const p of this.pickups) this.dropPickup(p);
     for (const b of this.buoys) this.dropBuoy(b);
@@ -2909,11 +2855,21 @@ export class Flight3D {
       this.sfx.play("sting", 0.85 + this.chain * 0.08);
     }
     this.float(`+${gain}`, this.chain > 1 ? "#b8ff5c" : "#ffffff", f.boss ? 30 : 17, f.pos);
-    this.dropFoe(f);
+    // Jets fall burning, as long as there are not too many of them in the air already.
+    const falls = f.craft !== null && !f.boss && this.falls.count < (detail.phone ? 2 : 3) && this.phase === "playing";
+    if (!falls) this.dropFoe(f);
     if (!f.boss) {
       this.kills += 1;
-      this.boom(f.pos, (f.kind === "bastion" ? 26 : 16), "#ff6a3c", this.a.copy(f.dir).multiplyScalar(f.speed));
+      const size = f.kind === "bastion" ? 26 : 16;
+      const drift = new V3().copy(f.dir).multiplyScalar(f.speed);
+      this.boom(f.pos, size, "#ff6a3c", drift);
       this.sound("explode", f.pos, 1);
+      if (falls) {
+        this.falls.add(f.root, drift, 4, (at) => {
+          this.boom(at.clone(), size * 1.3, "#ff8a4a");
+          this.sound("explode", at, 0.75);
+        }, () => this.dropFoe(f));
+      }
       this.shake = Math.max(this.shake, clamp(1 - f.pos.distanceTo(this.pos) / 500, 0.1, 0.6));
       this.gainXp(f.score / 10);
       if (Math.random() < 0.3) this.addPickup(this.usefulPickup(), f.pos, false);
@@ -3630,11 +3586,7 @@ export class Flight3D {
   }
 
   private hitPlayer(): void {
-    if (this.battle) {
-      if (this.battle.crash()) this.fx.explode(this.pos, 5, "#ffb060", this.vel);
-      return;
-    }
-    if (!this.alive || this.invuln > 0 || this.invincible || this.chase || this.race) return;
+    if (!this.alive || this.invuln > 0 || this.invincible || this.chase || this.race || this.battle) return;
     this.hull -= 1;
     this.invuln = 1.7;
     this.hurt = 1;
@@ -3651,12 +3603,48 @@ export class Flight3D {
     if (this.hull <= 0) {
       this.alive = false;
       this.deadT = 0;
-      this.craft.root.visible = false;
-      this.boom(this.pos, 30, "#ff8a4a", this.vel);
-      this.sfx.play("bigExplode");
       this.sfx.setThrust(0);
+      if (this.low) {
+        this.craft.root.visible = false;
+        this.boom(this.pos, 30, "#ff8a4a", this.vel);
+        this.sfx.play("bigExplode");
+      } else {
+        // A jet burns, falls, and blows up down there.
+        this.boom(this.pos, 18, "#ff8a4a", this.vel);
+        this.sfx.play("explode", 0.8);
+        this.falls.add(this.craft.root, this.vel, 5, (at) => this.wrecked(at));
+      }
     }
     this.hud(true);
+  }
+
+  /** The end of the player's jet, where it came down. */
+  private wrecked(at: V3): void {
+    this.pos.copy(at);
+    this.vel.set(0, 0, 0);
+    this.deadT = 0.3;
+    this.shake = Math.max(this.shake, 1.5);
+    this.boom(this.pos, 36, "#ff8a4a");
+    this.sfx.play("bigExplode");
+  }
+
+  /** The jet has touched the ground or the sea: it blows up, whatever it had left. False when that does not count, and it is lifted off again. */
+  private crashed(auto: boolean, wet: boolean): boolean {
+    if (this.battle) return this.battle.crash();
+    // The missile camera and the auto pilot never cost a jet.
+    if (this.invincible || this.chase || auto) return false;
+    this.alive = false;
+    this.hull = 0;
+    this.chain = 1;
+    this.chainCount = 0;
+    this.hurt = 1;
+    this.craft.root.visible = false;
+    this.sfx.setThrust(0);
+    this.release();
+    this.float(wet ? "YOU HIT THE SEA" : "YOU HIT THE GROUND", "#ff7a6c", 20);
+    this.wrecked(this.pos);
+    this.hud(true);
+    return true;
   }
 
   /* -------------------------------- Flight -------------------------------- */
@@ -4124,6 +4112,20 @@ export class Flight3D {
     return out;
   }
 
+  /** How steeply a jet has to climb to clear the land of the next `far` seconds by `gap` metres, `turn` to the left of its nose. */
+  private rise(turn: number, far = 4.2, gap = 45): number {
+    const w = this.yaw + turn;
+    let most = -1;
+    for (const t of [0.6, 1.1, 1.7, 2.4, 3.2, 4.2]) {
+      if (t > far) break;
+      const d = t * this.speed;
+      const h = groundHeight(this.pos.x - Math.sin(w) * d, this.pos.z - Math.cos(w) * d) + gap;
+      // The sea is no mountain.
+      if (h > gap) most = Math.max(most, Math.atan2(h - this.pos.y, d));
+    }
+    return most;
+  }
+
   private fly(dt: number): void {
     const k = (c: string, d: string): number => (this.keys.has(c) || this.keys.has(d) ? 1 : 0);
     let ix = k("KeyD", "ArrowRight") - k("KeyA", "ArrowLeft");
@@ -4159,7 +4161,16 @@ export class Flight3D {
       iy = curve((nose.y - m.y) / reach);
     }
     // Any steering of your own takes over from the auto pilot for as long as it lasts.
-    if (this.autoFly && !this.chase && !this.pointer && !byMouse && !ix && !iy) [ix, iy] = this.pilot(dt);
+    const auto = this.autoFly && !this.chase && !this.pointer && !byMouse && !ix && !iy;
+    if (auto) {
+      [ix, iy] = this.pilot(dt);
+      // Up in time, and round what is too steep.
+      const steep = this.rise(0);
+      if (!this.low && steep > this.pitch - 0.05) {
+        iy = clamp((steep + 0.12 - this.pitch) * 4, 0, 1);
+        if (steep > 0.55) ix = this.rise(0.6) < this.rise(-0.6) ? -1 : 1;
+      }
+    }
     const aimed = this.autoShot && !this.chase && this.lock !== null && this.lockT >= LOCK_TIME && this.facing(this.lock.pos) > 0.96 && this.lock.pos.distanceTo(this.pos) < 1500;
     if (this.autoFire && !aimed) {
       this.autoFire = false;
@@ -4176,12 +4187,6 @@ export class Flight3D {
 
     const boost = !this.chase && (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.throttle > 0);
     this.updateNitro(boost, dt);
-    if (this.battle) {
-      const ring = this.battle.job;
-      // Boost flies out of the ring at once.
-      if (ring >= 0 && !boost) return this.orbit(ring, dt);
-      this.battle.mine.circling = 0;
-    }
     const brake = this.keys.has("KeyX") || this.throttle < 0;
     const want = CRUISE * this.style.speedMul * (this.burning ? 2.8 : boost ? 1.85 : brake ? 0.55 : 1);
     this.speed += (want - this.speed) * Math.min(1, dt * (this.burning ? 3 : 1.7));
@@ -4196,33 +4201,29 @@ export class Flight3D {
     if (Math.abs(iy) < 0.05) this.pitch *= 1 - Math.min(1, dt * (byMouse ? 0.2 : 0.75));
     this.pitch = clamp(this.pitch, -1.05, 1.05);
 
-    // Soft ceiling, and a helping hand above the ground.
+    // Soft ceiling, and a helping hand above the ground. Whoever pushes the nose down hard means it.
     if (this.pos.y > CEILING - 120 && this.pitch > 0) this.pitch *= 1 - Math.min(1, dt * 2.5 * ((this.pos.y - CEILING + 120) / 120));
     const ahead = Math.max(0, groundHeight(this.pos.x + this.fwd.x * this.speed * 0.9, this.pos.z + this.fwd.z * this.speed * 0.9));
     const clearance = this.pos.y + this.fwd.y * this.speed * 0.9 - ahead;
-    this.pullUp = clearance < 22 ? Math.min(1, this.pullUp + dt * 5) : Math.max(0, this.pullUp - dt * 4);
-    if (clearance < 22) this.pitch += dt * clamp((22 - clearance) / 26, 0, 1.9);
+    // A mountain further ahead: there is still time to climb.
+    const steep = this.rise(0, 2.4, 14);
+    const help = 1 - clamp((-this.steerY - 0.35) / 0.4, 0, 1) * 0.85;
+    this.pullUp = clearance < 22 || steep > this.pitch + 0.03 ? Math.min(1, this.pullUp + dt * 5) : Math.max(0, this.pullUp - dt * 4);
+    if (clearance < 22) this.pitch += dt * clamp((22 - clearance) / 26, 0, 1.9) * help;
+    else if (steep > this.pitch) this.pitch += dt * clamp((steep - this.pitch) * 4, 0, 1.3) * help;
 
     this.roll += (-this.steerX * 1.15 - this.roll) * Math.min(1, dt * 4.5);
     this.orient();
     this.pos.addScaledVector(this.vel, dt);
     this.pos.y = Math.min(this.pos.y, CEILING + 20);
     const ground = groundHeight(this.pos.x, this.pos.z);
-    if (ground > 0 && this.pos.y < ground + 5) {
-      this.pos.y = ground + 8;
-      this.pitch = Math.max(this.pitch, 0.5);
-      this.hitPlayer();
-    } else if (this.pos.y < 10) {
-      this.pos.y = 10;
-      this.pitch = Math.max(this.pitch, 0);
+    if (this.pos.y < Math.max(0, ground) + GROUND) {
+      if (this.crashed(auto, ground <= 0)) return;
+      this.pos.y = Math.max(0, ground) + GROUND + 3;
+      this.pitch = Math.max(this.pitch, ground > 0 ? 0.5 : 0.1);
+      if (ground > 0) this.hitPlayer();
     }
     this.craft.root.position.copy(this.pos);
-    if (this.swing > 0) {
-      // Out of the ring: from the circle round to where the pilot looks.
-      this.swing = Math.max(0, this.swing - dt * 2.2);
-      const k = this.swing * this.swing * (3 - 2 * this.swing);
-      this.craft.root.quaternion.slerp(this.lay0, k);
-    }
 
     if (this.pos.y < 34 && ground < 0) {
       // Spray while skimming the sea.
@@ -4437,8 +4438,11 @@ export class Flight3D {
       this.updateFriends(dt);
       this.updateStage(dt);
     } else {
-      this.deadT += dt;
-      this.pos.addScaledVector(this.vel, dt * 0.25);
+      if (this.falls.has(this.craft.root)) this.pos.copy(this.craft.root.position);
+      else {
+        this.deadT += dt;
+        this.pos.addScaledVector(this.vel, dt * 0.25);
+      }
       if (this.deadT > 1.8) {
         this.sfx.play("gameOver");
         this.sfx.stopAmbience();
@@ -4498,11 +4502,13 @@ export class Flight3D {
       this.tempo += ((this.race?.pace ?? 1) - this.tempo) * Math.min(1, dt * 9);
       const slow = dt * this.pace * this.tempo;
       this.time += slow;
+      this.falls.update(slow);
       this.simulate(slow);
     } else if (this.phase !== "paused") {
       this.time += dt;
       if (this.phase === "menu") this.cruise(dt);
       if (this.phase === "gameover") {
+        this.falls.update(dt);
         this.updateFoes(dt);
         this.updateShots(dt);
       }
@@ -4751,8 +4757,8 @@ export class Flight3D {
       this.endChase();
     }
     if (this.low) return this.ride(dt);
-    // Whoever watches a teammate does so from behind.
-    const mode = this.battle && !this.alive ? this.camMode % 3 : this.camMode;
+    // Whoever watches a teammate, or the own wreck, does so from behind.
+    const mode = this.alive ? this.camMode : this.camMode % 3;
     if (mode === 3) return this.sitInside(dt);
     const [back, up, fov] = [[27, 7.6, 62], [40, 11, 68], [19, 5.2, 58]][mode];
     this.e.set(this.pitch * 0.92, this.yaw, this.roll * 0.3);
@@ -4761,7 +4767,10 @@ export class Flight3D {
     else this.camQuat.slerp(this.q, 1 - Math.exp(-dt * 6));
     this.camReady = true;
     const rush = clamp((this.speed - CRUISE) / 130, -0.6, 1);
-    this.camPos.set(0, up, back + rush * 5 + this.burn * 8).applyQuaternion(this.camQuat).add(this.pos);
+    // Back from a wreck on the ground, or else the smoke would hide everything.
+    const lost = !this.alive && !this.falls.has(this.craft.root) && !(this.battle && this.battle.watching >= 0);
+    this.camBack = lost ? this.camBack + (1 - this.camBack) * (1 - Math.exp(-dt * 3.5)) : 0;
+    this.camPos.set(0, up + this.camBack * 62, back + rush * 5 + this.burn * 8 + this.camBack * 150).applyQuaternion(this.camQuat).add(this.pos);
     const floor = Math.max(0, groundHeight(this.camPos.x, this.camPos.z)) + 7;
     this.camPos.y = Math.max(this.camPos.y, floor);
     const s = this.shake * this.shake * 1.5;
@@ -5080,10 +5089,22 @@ export class Flight3D {
     Object.assign(this, { g: brush, phase, alive, charge, camMode, banner, floats, foes, lock, lockT, mouse });
   }
 
-  private drawOverlay(dt: number): void {
+  /** For which width of the picture that has been done. */
+  private written = 0;
+
+  /**
+   * Sights, names and messages over the picture. A browser stops for a moment when it writes in a new size or fills a
+   * shape in a new way for the first time. `test` does all of that at once, where a card hides it.
+   */
+  private drawOverlay(dt: number, test = false): void {
     const g = this.g;
     g.clearRect(0, 0, this.W, this.H);
-    if (this.phase !== "playing" && this.phase !== "paused") return;
+    if (!test && this.phase !== "playing" && this.phase !== "paused") return;
+    if (this.battle?.loading) {
+      if (this.written === this.W) return;
+      this.written = this.W;
+      test = true;
+    }
     const p = new V3();
     const mono = (size: number, weight = 600): string => `${weight} ${CRAZY ? Math.max(11, size) : size}px "JetBrains Mono", ui-monospace, Consolas, monospace`;
     const text = (s: string, x: number, y: number, color: string): void => {
@@ -5093,11 +5114,68 @@ export class Flight3D {
       g.fillStyle = color;
       g.fillText(s, x, y);
     };
+    /** Where the gun points. */
+    const spot = (x: number, y: number, hot: boolean): void => {
+      const grad = g.createRadialGradient(x, y, 0, x, y, 9);
+      grad.addColorStop(0, "#ffffff");
+      grad.addColorStop(0.42, "#ffffff");
+      grad.addColorStop(0.5, hot ? "rgba(255,90,80,0.55)" : "rgba(190,240,255,0.5)");
+      grad.addColorStop(1, "rgba(190,240,255,0)");
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(x, y, 9, 0, 6.283);
+      g.fill();
+    };
+    const headline = (title: string, sub: string, color: string): void => {
+      const size = this.race ? clamp(this.W * 0.032, 24, 44) : clamp(this.W * 0.05, 30, 62);
+      const y = this.H * (this.race ? 0.235 : 0.37);
+      const grad = g.createLinearGradient(0, 0, this.W, 0);
+      grad.addColorStop(0, "rgba(2,6,14,0)");
+      grad.addColorStop(0.5, "rgba(2,6,14,0.62)");
+      grad.addColorStop(1, "rgba(2,6,14,0)");
+      g.fillStyle = grad;
+      g.fillRect(0, y - size, this.W, size * 2.1);
+      g.font = `800 ${size}px "Space Grotesk", system-ui, sans-serif`;
+      text(title, this.W / 2, y - size * 0.16, color);
+      g.font = mono(clamp(this.W * 0.014, 11, 16), 700);
+      text(sub, this.W / 2, y + size * 0.62, "#ffffff");
+    };
     g.lineJoin = "round";
     g.textAlign = "center";
     g.textBaseline = "middle";
     const km = (d: number): string => `${(d / 300).toFixed(1)} KM`;
     const small = this.W < 640;
+    if (test) {
+      const [caps, all] = ["ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789.", "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789.,"];
+      headline(all, all, "#ffffff");
+      for (const size of [18, 20]) {
+        g.font = mono(size, 800);
+        text(caps, this.W / 2, this.H / 2, "#ffffff");
+      }
+      for (const [size, weight] of small ? [[9, 800], [8, 700], [9, 700]] : [[10.5, 800], [9, 700], [10.5, 700]]) {
+        g.font = mono(size, weight);
+        text(all, this.W / 2, this.H / 2, "#ffffff");
+      }
+      for (const turn of [0, 0.7]) {
+        g.save();
+        g.translate(this.W / 2, this.H / 2);
+        g.rotate(turn);
+        for (const shape of [[[11, 0], [-7, -8], [-3, 0], [-7, 8]], [[-5, -7], [5, -7], [0, -1]]]) {
+          g.beginPath();
+          for (const [x, y] of shape) g.lineTo(x, y);
+          g.closePath();
+          g.fill();
+          g.stroke();
+        }
+        g.beginPath();
+        g.arc(0, 0, 17, 0, 4 + turn * 4);
+        g.fill();
+        g.stroke();
+        g.restore();
+      }
+      spot(this.W / 2, this.H / 2, false);
+      return;
+    }
     // Beside the touch controls the readings move in, clear of both thumbs.
     const pad = this.pad;
 
@@ -5262,15 +5340,7 @@ export class Flight3D {
           g.lineTo(p.x + sx * (half + 5), p.y + sy * (half + 5));
         }
         g.stroke();
-        const spot = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, 9);
-        spot.addColorStop(0, "#ffffff");
-        spot.addColorStop(0.42, "#ffffff");
-        spot.addColorStop(0.5, hot ? "rgba(255,90,80,0.55)" : "rgba(190,240,255,0.5)");
-        spot.addColorStop(1, "rgba(190,240,255,0)");
-        g.fillStyle = spot;
-        g.beginPath();
-        g.arc(p.x, p.y, 9, 0, 6.283);
-        g.fill();
+        spot(p.x, p.y, hot);
         if (this.charge > 0.05) {
           g.strokeStyle = this.charge >= 1 ? "#ff3b2a" : "#ffb09a";
           g.lineWidth = 3;
@@ -5380,18 +5450,7 @@ export class Flight3D {
       if (b.t >= b.life) this.banner = null;
       else {
         g.globalAlpha = clamp(k, 0, 1);
-        const size = this.race ? clamp(this.W * 0.032, 24, 44) : clamp(this.W * 0.05, 30, 62);
-        const y = this.H * (this.race ? 0.235 : 0.37);
-        const grad = g.createLinearGradient(0, 0, this.W, 0);
-        grad.addColorStop(0, "rgba(2,6,14,0)");
-        grad.addColorStop(0.5, "rgba(2,6,14,0.62)");
-        grad.addColorStop(1, "rgba(2,6,14,0)");
-        g.fillStyle = grad;
-        g.fillRect(0, y - size, this.W, size * 2.1);
-        g.font = `800 ${size}px "Space Grotesk", system-ui, sans-serif`;
-        text(b.title, this.W / 2, y - size * 0.16, b.color);
-        g.font = mono(clamp(this.W * 0.014, 11, 16), 700);
-        text(b.sub, this.W / 2, y + size * 0.62, "#ffffff");
+        headline(b.title, b.sub, b.color);
         g.globalAlpha = 1;
       }
     }
@@ -5540,15 +5599,29 @@ export class Flight3D {
     this.sfx.play(name, pitch, clamp(this.a.x / Math.max(80, Math.abs(this.a.z)), -0.8, 0.8), this.a.length());
   }
 
-  private blips(): HudState["blips"] {
-    const out: HudState["blips"] = [];
+  /** A place as the radar shows it: 1 is its edge, up is ahead. */
+  private scope(px: number, pz: number): [number, number] {
     const s = Math.sin(this.yaw);
     const c = Math.cos(this.yaw);
+    const dx = (px - this.pos.x) / RADAR;
+    const dz = (pz - this.pos.z) / RADAR;
+    return [dx * c - dz * s, dx * s + dz * c];
+  }
+
+  private rings(): HudState["rings"] {
+    if (!this.battle || this.battle.loading) return undefined;
+    const { zone } = this.battle.room.match;
+    const ring = (z: { x: number; z: number; wide: number }): { x: number; y: number; r: number } => {
+      const [x, y] = this.scope(z.x, z.z);
+      return { x: Math.round(x * 50) / 50, y: Math.round(y * 50) / 50, r: Math.round((z.wide / RADAR) * 50) / 50 };
+    };
+    return [ring(zone), ring(zone.next)];
+  }
+
+  private blips(): HudState["blips"] {
+    const out: HudState["blips"] = [];
     const push = (p: V3, k: number): void => {
-      const dx = (p.x - this.pos.x) / 1600;
-      const dz = (p.z - this.pos.z) / 1600;
-      let x = dx * c - dz * s;
-      let y = dx * s + dz * c;
+      let [x, y] = this.scope(p.x, p.z);
       const l = Math.hypot(x, y);
       if (l > 1) {
         x /= l;
@@ -5580,7 +5653,7 @@ export class Flight3D {
       wingman: this.wings > 0, drones: this.wings, buoys: this.jammers, od: Math.ceil(this.overdrive), ghost: Math.ceil(this.ghost), magnet: Math.ceil(this.magnet),
       acc: this.shots > 0 ? Math.min(100, Math.round((50 * this.hits) / this.shots)) : 100, time: Math.floor(this.runTime),
       xp: clamp(this.xp / this.xpNeed, 0, 1), pilotLv: this.pilotLv, mote: false, bossKills: this.bossKills, boss: boss?.name, pipMode: this.pipMode, plan: [...this.plan],
-      blips: this.blips(), act: actForSector(this.level), comms: this.comms, rank: this.rank, missileTier: this.missileTier, laserLv: this.laserLv,
+      blips: this.blips(), rings: this.rings(), act: actForSector(this.level), comms: this.comms, rank: this.rank, missileTier: this.missileTier, laserLv: this.laserLv,
       rack: { pick: this.rackPick, ready: RACK.map((x, i) => Math.round(50 * (1 - this.rackT[i] / x.reload)) / 50), view: this.chaseOn, watching: this.chase !== null },
       weather: LOOKS[this.weather].name,
       battle: this.battle?.hud,

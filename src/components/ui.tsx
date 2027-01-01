@@ -454,7 +454,7 @@ function bikeRows(id: string): ReadonlyArray<readonly [string, number]> {
   if (!v?.wheels) return [];
   const pct = (x: number, lo: number, hi: number): number => Math.round(Math.min(1, Math.max(0.08, 0.12 + (0.88 * (x - lo)) / (hi - lo))) * 100);
   const { grip, pull, brake, flick } = v.wheels;
-  return [["Speed", pct(v.knots.full, 50, 78)], ["Pull", pct(pull[0], 11, 19)], ["Grip", pct(grip[0], 9, 15)], ["Brakes", pct(brake, 16, 27)], ["Turning", pct(flick, 2.8, 6.4)]];
+  return [["Speed", pct(v.knots.full, 50, 83)], ["Pull", pct(pull[0], 11, 19)], ["Grip", pct(grip[0], 9, 16.5)], ["Brakes", pct(brake, 16, 29)], ["Turning", pct(flick, 2.8, 7)]];
 }
 
 /** The shelves of the hangar. */
@@ -966,7 +966,7 @@ export function StoryLog({
     ["Mouse", "Move it to fly: the jet turns toward the cursor and the guns aim there"],
     ["Keyboard", "WASD / arrow keys. W climbs, S dives. Move the mouse to take over again"],
     ["Boats and jet skis", "Pick one in the hangar. A and D steer, W is full throttle, S slows down. The turret follows the mouse, or finds its own target. Big leaps off the waves give points"],
-    ["Motorbikes", "Bikes race. A and D lean into the turn, W is gas, S or X brakes, Shift is nitro, Z jumps, R brings you back to the road. Twelve races in the career, and quick races on any road"],
+    ["Motorbikes", "Bikes race. A and D lean into the turn, W is gas, S or X brakes, Shift is nitro, Z jumps, R brings you back to the road. Fifteen races in the career, and quick races on any road. The clock on top shows your time at every checkpoint; in a checkpoint race each one gives you more seconds"],
     ["Races", "Sprint, knockout, duel, time trial and police run. Close passes, jumps and riding right behind somebody fill your nitro. Space is Focus: time runs slower while the bar lasts"],
     ["Police in a race", "Patrol cars push you and block the road; every block has a gap. Stand still beside one and you are caught"],
     ["Jump", "Z on a boat, a jet ski or a motorbike (E works too). A jump off a wave or a ramp, or with nitro, goes higher and gives points"],
@@ -1224,7 +1224,7 @@ export function EndingOverlay({
 /*                              Radar scope (diegetic)                        */
 /* -------------------------------------------------------------------------- */
 
-const BLIP_COLORS: readonly string[] = ["#ff5a3c", "#ff2a5a", "#ffb648", "#7dff9d", "#7df9ff"];
+const BLIP_COLORS: readonly string[] = ["#ff5a3c", "#ff2a5a", "#ffb648", "#7dff9d", "#7df9ff", "#a8483a"];
 
 export function Radar({ hud }: { hud: HudState }): ReactNode {
   const ref = useRef<HTMLCanvasElement | null>(null);
@@ -1286,6 +1286,24 @@ export function Radar({ hud }: { hud: HudState }): ReactNode {
         ctx.strokeStyle = `rgba(125,249,255,${0.35 * (1 - i / 14)})`;
         ctx.lineWidth = 1.4;
         ctx.stroke();
+      }
+
+      // The zone of Team Battle: where it stands, and dashed where it will stand next.
+      const { rings } = hudRef.current;
+      if (rings) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(c, c, r, 0, Math.PI * 2);
+        ctx.clip();
+        rings.forEach((z, i) => {
+          ctx.beginPath();
+          ctx.arc(c + z.x * (r - 4), c + z.y * (r - 4), z.r * (r - 4), 0, Math.PI * 2);
+          ctx.setLineDash(i ? [3, 3] : []);
+          ctx.strokeStyle = i ? "rgba(255,255,255,0.55)" : "#ff4a78";
+          ctx.lineWidth = i ? 1 : 1.8;
+          ctx.stroke();
+        });
+        ctx.restore();
       }
 
       // Contacts.

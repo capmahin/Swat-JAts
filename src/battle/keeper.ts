@@ -1,13 +1,13 @@
 /**
  * Keeps one room for friends: who is in it, the lobby, and the match. It runs on the server, but knows nothing of
  * Cloudflare, so that tests can run it anywhere. A person flies their own jet and says where it is. Everything else
- * happens here: clock, money, health, bomb, missiles and bots.
+ * happens here: clock, zone, crates, health, missiles and bots.
  */
 import { botNames, Room, type Actor, type Stage3D } from "./room";
 import { CENTRE, EDGE, type Land } from "./place";
 import { CRUISE, nose, type Wing } from "./wings";
-import { HURT, SHOP, type News, type Point, type Side } from "./rules";
-import { ALIVE, cleanName, FLAG, MOST, row, SPEECH, stateOf, type FromServer, type Happening, type Refusal, type Row, type ToServer } from "./wire";
+import { HURT, MINUTES, TEAMS, type Minutes, type News, type Point, type Side } from "./rules";
+import { ALIVE, cleanName, clocks, FLAG, MOST, row, SPEECH, stateOf, type FromServer, type Happening, type Refusal, type Row, type ToServer } from "./wire";
 import type { Skill } from "./bots";
 import type { MissileId } from "../game/rack";
 
@@ -22,11 +22,11 @@ const WAIT = {
   /** With nobody left, until the match is given up. */
   empty: 45,
   /** No match can be longer. */
-  match: 1080,
+  match: 720,
 };
-/** Steps a second, and pictures of the match sent in a second of fighting and of shopping. */
+/** Steps a second, and pictures of the match sent in a second of fighting and before it. */
 export const STEPS = 30;
-const SEND = { fight: 15, shop: 3 };
+const SEND = { fight: 15, ready: 3 };
 /** A jet is turned down when it is suddenly this far from where it was. */
 const JUMP = 600;
 /** Bullets one jet can land in a second, and how many at once after a break in the line. */
@@ -72,7 +72,8 @@ const numbers = (v: unknown, n: number): v is number[] => Array.isArray(v) && v.
 export class Keeper {
   private guests: Guest[] = [];
   private nextId = 1;
-  private size = 1;
+  private size: readonly [number, number] = TEAMS[0];
+  private minutes: Minutes = 5;
   private skill: Skill = 0;
   private stage: "lobby" | "load" | "play" = "lobby";
   private room: Room | null = null;
@@ -161,9 +162,7 @@ export class Keeper {
     }
     if (m.make === this.guests.length > 0) return m.make ? "taken" : "gone";
     const phone = m.phone === true;
-    const some = phone || this.guests.some((g) => g.phone);
-    if (this.guests.length >= MOST.people || (this.guests.some((g) => g.phone) && this.guests.length >= MOST.withPhone.people)) return "full";
-    if (some && this.guests.length >= MOST.withPhone.people) return "phones";
+    if (this.guests.length >= MOST.people) return "full";
     const count = (side: Side): number => this.guests.filter((g) => g.side === side).length;
     const guest: Guest = {
       id: this.nextId++, secret, name: this.free(cleanName(m.name) || "Pilot"), side: count(0) <= count(1) ? 0 : 1, jet: whole(m.jet, 0, 7, 0), phone, wire, heard: this.time,
@@ -179,9 +178,10 @@ export class Keeper {
 
   /** Somebody who comes while a match is running gets the jet of a bot. */
   private squeeze(g: Guest): void {
-    // So many jets are too much for a phone: it waits for the next match.
-    if (!this.room || (g.phone && this.cast.length > MOST.withPhone.size * 2)) return;
-    const free = this.cast.flatMap((_, i) => (this.guests.some((x) => x.seat === i) ? [] : [i]));
+    if (!this.room) return;
+    const { seats } = this.room.match;
+    // Not one that is out: who comes late wants to fly.
+    const free = seats.filter((s) => (s.alive || s.wait > 0) && !this.guests.some((x) => x.seat === s.id)).map((s) => s.id);
     const seat = free.find((i) => this.cast[i].side === g.side) ?? free[0];
     if (seat === undefined) return;
     g.seat = seat;
@@ -205,19 +205,12 @@ export class Keeper {
     return (this.guests.find((g) => g.wire) ?? this.guests[0])?.id ?? -1;
   }
 
-  private get most(): number {
-    return this.guests.some((g) => g.phone) ? MOST.withPhone.size : MOST.size;
-  }
-
-  /** Teams are never smaller than the people in them, nor larger than the room allows. */
+  /** Enough places for everybody in the room: the chosen teams, or the smallest ones with room, and nobody on a side that is full. */
   private fit(): void {
-    const { most } = this;
-    for (const side of [0, 1] as const) {
-      const team = this.guests.filter((g) => g.side === side);
-      for (const g of team.slice(most)) g.side = (1 - side) as Side;
-    }
-    const need = Math.max(...[0, 1].map((side) => this.guests.filter((g) => g.side === side).length));
-    this.size = clamp(this.size, Math.max(1, need), most);
+    const on = (side: Side): Guest[] => this.guests.filter((g) => g.side === side);
+    const places = ([a, b]: readonly [number, number]): number => a + b;
+    if (places(this.size) < this.guests.length) this.size = TEAMS.find((t) => places(t) >= this.guests.length) ?? TEAMS[TEAMS.length - 1];
+    for (const side of [0, 1] as const) for (const g of on(side).slice(this.size[side])) g.side = (1 - side) as Side;
   }
 
   private leave(g: Guest): void {
@@ -235,7 +228,7 @@ export class Keeper {
 
   private tellAll(): void {
     const guests = this.guests.map((g) => ({ id: g.id, name: g.name, side: g.side, jet: g.jet, phone: g.phone, owner: g.id === this.owner, here: g.wire !== null, seat: g.seat }));
-    for (const g of this.guests) this.say(g, { t: "hall", code: this.code, me: g.id, guests, size: this.size, skill: this.skill, busy: this.stage !== "lobby" });
+    for (const g of this.guests) this.say(g, { t: "hall", code: this.code, me: g.id, guests, size: this.size, minutes: this.minutes, skill: this.skill, busy: this.stage !== "lobby" });
   }
 
   /* ---------------------------------- Hearing --------------------------------- */
@@ -251,9 +244,11 @@ export class Keeper {
         if (typeof m.name === "string") g.name = this.free(cleanName(m.name) || g.name, g);
         if (m.jet !== undefined) g.jet = whole(m.jet, 0, 7, g.jet);
         if (!this.room) {
-          if ((m.side === 0 || m.side === 1) && m.side !== g.side && this.guests.filter((x) => x.side === m.side).length < this.most) g.side = m.side;
+          if (m.side === 0 || m.side === 1) this.change(g, m.side);
           if (g.id === this.owner) {
-            if (m.size !== undefined) this.size = whole(m.size, 1, this.most, this.size);
+            const { size } = m;
+            if (Array.isArray(size)) this.size = TEAMS.find((t) => t[0] === size[0] && t[1] === size[1]) ?? this.size;
+            this.minutes = MINUTES.find((v) => v === m.minutes) ?? this.minutes;
             if (m.skill !== undefined) this.skill = whole(m.skill, 0, 2, this.skill) as Skill;
           }
           this.fit();
@@ -274,14 +269,6 @@ export class Keeper {
     }
     if (!room || !seat) return;
     switch (m.t) {
-      case "buy":
-        if (SHOP.some((s) => s.id === m.i)) room.buy(g.seat, m.i);
-        return;
-      case "undo":
-        room.undo(g.seat);
-        return;
-      case "ok":
-        return room.ready(g.seat);
       case "flares":
         if (room.match.use(g.seat, "flares")) room.flare(g.seat);
         return;
@@ -293,6 +280,17 @@ export class Keeper {
       case "m":
         return this.move(g, m);
     }
+  }
+
+  /** To the other team. If that is full, its last one comes over here instead. */
+  private change(g: Guest, side: Side): void {
+    if (side === g.side) return;
+    const there = this.guests.filter((x) => x.side === side);
+    if (there.length >= this.size[side]) {
+      const last = there[there.length - 1];
+      if (last) last.side = g.side;
+    }
+    g.side = side;
   }
 
   private fire(g: Guest, kind: MissileId | "power", d: unknown, after: number): void {
@@ -313,7 +311,7 @@ export class Keeper {
     const { stage } = room.match;
     const w = room.wings[g.seat];
     const seat = room.match.seats[g.seat];
-    if (!numbers(m.p, 11) || (stage !== "fight" && stage !== "result") || !seat.alive) return;
+    if (!numbers(m.p, 11) || stage === "ready" || !seat.alive) return;
     const [x, y, z, yaw, pitch, roll, speed, wx, wy, wz, flags] = m.p;
     const at = { x, y, z };
     // Somebody who comes back gets the jet where the bot has flown it, and nobody can jump through the arena.
@@ -331,8 +329,6 @@ export class Keeper {
     w.roll = roll;
     w.speed = clamp(speed, 0, 480);
     w.burning = (flags & FLAG.burning) > 0;
-    w.circling = flags & FLAG.left ? -1 : flags & FLAG.right ? 1 : 0;
-    w.turn = w.circling ? (w.circling * w.speed) / 75 : 0;
     w.stickX = clamp(-g.turn / 1.1, -1, 1);
     const l = Math.hypot(wx, wy, wz);
     if (l > 0.5) Object.assign(w.way, { x: wx / l, y: wy / l, z: wz / l });
@@ -363,7 +359,7 @@ export class Keeper {
         this.cast.push({ name: g.name, side, jet: g.jet, phone: g.phone, bot: false, skill: 1 });
       }
       // Two sorts of jets are enough for the bots: a phone has to build each of them.
-      for (let i = team.length; i < this.size; i += 1) this.cast.push({ name: names.pop() ?? `Bot ${i + 1}`, side, jet: here[this.cast.length % here.length].jet, phone: false, bot: true, skill: this.skill });
+      for (let i = team.length; i < this.size[side]; i += 1) this.cast.push({ name: names.pop() ?? `Bot ${i + 1}`, side, jet: here[this.cast.length % here.length].jet, phone: false, bot: true, skill: this.skill });
     }
     this.match += 1;
     this.sky = Math.floor(this.random() * 4);
@@ -372,7 +368,7 @@ export class Keeper {
     this.last = "";
     this.news = [];
     this.events = [];
-    this.room = new Room(this.land(), { size: this.size, side: 0, name: "", jet: 0, phone: false, skill: this.skill, jets: [0], cast: this.cast }, this.ears(), this.random);
+    this.room = new Room(this.land(), { size: this.size, minutes: this.minutes, side: 0, name: "", jet: 0, phone: false, skill: this.skill, jets: [0], cast: this.cast }, this.ears(), this.random);
     for (const g of here) {
       Object.assign(g, { up: false, fresh: true, resting: false, turn: 0, gun: null, hits: 0, power: -99, moved: this.time });
       this.go(g);
@@ -381,7 +377,7 @@ export class Keeper {
   }
 
   private go(g: Guest): void {
-    if (g.seat >= 0) this.say(g, { t: "go", match: this.match, me: g.seat, sky: this.sky, cast: this.cast });
+    if (g.seat >= 0) this.say(g, { t: "go", match: this.match, me: g.seat, sky: this.sky, minutes: this.minutes, cast: this.cast });
   }
 
   private ears(): Stage3D {
@@ -405,7 +401,6 @@ export class Keeper {
     const room = this.room;
     if (!room || room.match.seats[g.seat].bot) return;
     const w = room.wings[g.seat];
-    w.circling = w.turn = 0;
     w.speed = Math.max(w.speed, CRUISE * 0.6);
     g.gun = null;
     // Good enough to hold the place, not to win the match.
@@ -416,14 +411,8 @@ export class Keeper {
   private coast(room: Room, g: Guest, dt: number): void {
     const w: Wing = room.wings[g.seat];
     if (!w.alive || room.match.seats[g.seat].bot) return;
-    if (w.circling) {
-      const a = w.turn * dt;
-      const [c, s] = [Math.cos(a), Math.sin(a)];
-      Object.assign(w.way, { x: w.way.x * c - w.way.z * s, z: w.way.z * c + w.way.x * s });
-    } else {
-      w.yaw += g.turn * dt;
-      nose(w, w.way);
-    }
+    w.yaw += g.turn * dt;
+    nose(w, w.way);
     const k = Math.min(1, dt * 9);
     w.at.x += w.way.x * w.speed * dt + g.off.x * k;
     w.at.y += w.way.y * w.speed * dt + g.off.y * k;
@@ -466,8 +455,8 @@ export class Keeper {
     for (const g of this.guests) {
       if (g.seat < 0) continue;
       g.hits = Math.min(HITS.most, g.hits + HITS.rate * dt);
-      // In the shop there is nothing to hear from a jet.
-      if (match.stage === "buy") {
+      // Before the fight, and while it has no jet, there is nothing to hear from a player.
+      if (match.stage === "ready" || !match.seats[g.seat].alive) {
         g.moved = time;
         g.gun = null;
         g.turn = 0;
@@ -475,14 +464,14 @@ export class Keeper {
         if (g.wire && g.up && !g.resting && match.seats[g.seat].bot) room.seatPerson(g.seat);
         else if (!g.wire) this.giveToBot(g);
       } else if (match.stage === "fight" && time - g.moved > WAIT.silent) this.giveToBot(g);
-      if (match.stage !== "buy") this.coast(room, g, dt);
+      if (match.stage !== "ready") this.coast(room, g, dt);
     }
     room.tick(dt);
     this.news.push(...match.news.splice(0));
     this.sendT -= dt;
     const more = this.news.length > 0 || this.events.length > 0;
     if (this.sendT <= 0 || more) {
-      const pause = 1 / (match.stage === "buy" ? SEND.shop : SEND.fight);
+      const pause = 1 / (match.stage === "ready" ? SEND.ready : SEND.fight);
       this.sendT = this.sendT > 0 ? pause : Math.max(0, this.sendT + pause);
       this.picture(room);
     }
@@ -512,12 +501,8 @@ export class Keeper {
     const guns = new Map(this.guns);
     for (const g of this.guests) if (g.seat >= 0 && g.gun && !match.seats[g.seat].bot) guns.set(g.seat, g.gun);
     this.guns.clear();
-    const b = match.bomb;
-    const w: Row[] = match.stage === "buy" ? [] : room.wings.map((x) => row(x, match.seats[x.id], match.seats[x.id].bot, guns.get(x.id) ?? null));
-    const base: FromServer = {
-      t: "s", k: Math.round(this.time * 1000), w,
-      c: [match.left, match.half, b.left, room.flown, b.at.x, b.at.y, b.at.z].map((v) => Math.round(v * 100) / 100),
-    };
+    const w: Row[] = match.stage === "ready" ? [] : room.wings.map((x) => row(x, match.seats[x.id], match.seats[x.id].bot, guns.get(x.id) ?? null));
+    const base: FromServer = { t: "s", k: Math.round(this.time * 1000), w, c: clocks(match, room.flown) };
     if (this.news.length) base.n = this.news;
     if (this.events.length) base.e = this.events;
     const state = stateOf(match);

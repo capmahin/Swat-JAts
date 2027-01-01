@@ -54,7 +54,7 @@ export interface Machine {
 
 /** A body of six-sided rings along z: z, floor, roof, then half widths at the floor, in the middle and at the roof. */
 type Ring = readonly [z: number, y0: number, y1: number, w0: number, wm: number, w1: number, mid?: number];
-function hull(k: Kit, rows: readonly Ring[], kind: Kind | -1 = -1, x = 0, angle = 42): void {
+export function hull(k: Kit, rows: readonly Ring[], kind: Kind | -1 = -1, x = 0, angle = 42): void {
   const c = new Cage();
   const rings = rows.map(([z, y0, y1, w0, wm, w1, m = 0.5]) => {
     const ym = y0 + (y1 - y0) * m;
@@ -67,7 +67,7 @@ function hull(k: Kit, rows: readonly Ring[], kind: Kind | -1 = -1, x = 0, angle 
 }
 
 /** A mudguard round a wheel, from one angle to another. 0 is straight up, positive angles lie in front. */
-function guard(k: Kit, [y, z]: readonly [number, number], r: number, w: number, from: number, to: number, kind: Kind | -1 = -1, sharp = 0): void {
+export function guard(k: Kit, [y, z]: readonly [number, number], r: number, w: number, from: number, to: number, kind: Kind | -1 = -1, sharp = 0): void {
   const c = new Cage();
   const n = fine ? 9 : 5;
   const rings = Array.from({ length: n }, (_, i) => {
@@ -84,7 +84,7 @@ function guard(k: Kit, [y, z]: readonly [number, number], r: number, w: number, 
 }
 
 /** A cast beam that gets thinner: half width and half depth at both ends. */
-function beam(a: P, b: P, w0: number, d0: number, w1: number, d1: number, cut = 0.04): G {
+export function beam(a: P, b: P, w0: number, d0: number, w1: number, d1: number, cut = 0.04): G {
   const d = new V3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
   const l = d.length();
   const g = block(1, l, 1, cut);
@@ -98,7 +98,7 @@ function beam(a: P, b: P, w0: number, d0: number, w1: number, d1: number, cut = 
 }
 
 /** Machined parts between two sheets: a silencer with its bands and the hole at its end. */
-function can(k: Kit, a: P, b: P, r: number, kind: Kind = KIND.titan, oval = 1): void {
+export function can(k: Kit, a: P, b: P, r: number, kind: Kind = KIND.titan, oval = 1): void {
   const d = new V3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
   const l = d.length();
   const way: P = [d.x, d.y, d.z];
@@ -111,7 +111,7 @@ function can(k: Kit, a: P, b: P, r: number, kind: Kind = KIND.titan, oval = 1): 
 }
 
 /** A cylinder: barrel with cooling fins, head, and a cover with its screws. */
-function cylinder(k: Kit, at: P, way: P, w: number, high: number, count: number, cover: Kind = KIND.alu, round = false): void {
+export function cylinder(k: Kit, at: P, way: P, w: number, high: number, count: number, cover: Kind = KIND.alu, round = false): void {
   const u = new V3(...way).normalize();
   const on = (t: number): P => [at[0] + u.x * t, at[1] + u.y * t, at[2] + u.z * t];
   const gap = (high * 0.62) / count;
@@ -125,7 +125,7 @@ function cylinder(k: Kit, at: P, way: P, w: number, high: number, count: number,
 }
 
 /** Gearbox and crank in one casting, with a round cover on each side. */
-function cases(k: Kit, [y, z]: readonly [number, number], w: number, r: number, long: number): void {
+export function cases(k: Kit, [y, z]: readonly [number, number], w: number, r: number, long: number): void {
   hull(k, [[z - long * 0.52, y - r * 0.5, y + r * 0.3, w * 0.6, w * 0.7, w * 0.5], [z - long * 0.3, y - r * 0.95, y + r * 0.75, w * 0.7, w * 0.92, w * 0.72], [z + long * 0.12, y - r, y + r * 0.8, w * 0.72, w * 0.94, w * 0.74], [z + long * 0.42, y - r * 0.7, y + r * 0.72, w * 0.6, w * 0.8, w * 0.6], [z + long * 0.56, y - r * 0.3, y + r * 0.4, w * 0.4, w * 0.6, w * 0.4]], KIND.dull);
   for (const s of [1, -1]) {
     const c: P = [s * w * 0.86, y - r * 0.06, z - long * 0.06];
@@ -154,7 +154,7 @@ interface Fork {
 }
 
 /** An upside-down fork: two clamps and the thick tubes turn with the bar, the thin legs slide in them with axle and brakes. */
-function forks(top: Kit, low: Kit, f: Fork): { head: P; axis: P; at: (t: number, x: number, off?: number) => P } {
+export function forks(top: Kit, low: Kit, f: Fork): { head: P; axis: P; at: (t: number, x: number, off?: number) => P } {
   const [c, s] = [Math.cos(f.rake), Math.sin(f.rake)];
   const [y, z] = f.axle;
   const at = (t: number, x: number, off = 0): P => [x, y + c * t - s * off, z + s * t + c * off];
@@ -218,7 +218,7 @@ interface Bars {
 }
 
 /** Grips, levers, switches, hoses, and the mirrors. Returns where a hand closes. */
-function bars(k: Kit, o: Bars, head: P): { hand: P; bar: P; elbow: P } {
+export function bars(k: Kit, o: Bars, head: P): { hand: P; bar: P; elbow: P } {
   k.part([0, 1.8, 0.4]);
   const [gy, gz] = [o.y + o.rise, o.z + o.back];
   const kind = o.bar ?? KIND.black;
@@ -274,7 +274,7 @@ function bars(k: Kit, o: Bars, head: P): { hand: P; bar: P; elbow: P } {
 }
 
 /** The screen above the bar: gauges on a tilted plate, screwed on. */
-function dash(k: Kit, w: number, at: P, tilt = -0.75): G {
+export function dash(k: Kit, w: number, at: P, tilt = -0.75): G {
   k.add(KIND.black, block(w * 1.12, w * 0.2, 0.08, 0.03).rotateX(tilt).translate(...at));
   k.add(KIND.black, block(w * 1.16, 0.03, 0.14, 0.01).translate(0, w * 0.1, 0.03).rotateX(tilt).translate(...at));
   return new THREE.PlaneGeometry(w, w * 0.1316).translate(0, 0, 0.045).rotateX(tilt).translate(...at);
@@ -294,7 +294,7 @@ interface Arm {
 }
 
 /** Swingarm, chain, adjusters and the rear brake. */
-function swingarm(k: Kit, a: Arm): void {
+export function swingarm(k: Kit, a: Arm): void {
   k.part([0, -0.4, 1.7]);
   const [py, pz] = a.pivot;
   const [y, z] = a.axle;
@@ -323,7 +323,7 @@ function swingarm(k: Kit, a: Arm): void {
 }
 
 /** Footrest, heel plate and its pedal on both sides. */
-function pegs(k: Kit, x: number, y: number, z: number, frame: P): void {
+export function pegs(k: Kit, x: number, y: number, z: number, frame: P): void {
   k.part([0.3, -1, 0.3]);
   for (const s of [1, -1]) {
     k.add(KIND.alu, beam([s * frame[0], frame[1], frame[2]], [s * (x - 0.13), y, z], 0.03, 0.09, 0.03, 0.06), aim(lathe([[0.045, 0], [0.05, 0.03], [0.04, 0.24], [0.052, 0.27], [0, 0.27]], 12), [s * (x - 0.12), y, z], [s, 0.04, 0.1]));
@@ -335,15 +335,15 @@ function pegs(k: Kit, x: number, y: number, z: number, frame: P): void {
 }
 
 /** Radiator with its fan, set in front of the engine. */
-function radiator(k: Kit, w: number, h: number, y: number, z: number, tilt = -0.2): void {
+export function radiator(k: Kit, w: number, h: number, y: number, z: number, tilt = -0.2): void {
   const put = (g: G): G => g.rotateX(tilt).translate(0, y, z);
   k.add(KIND.black, put(block(w, h, 0.1, 0.02)));
   for (const s of [-1, 1]) k.add(KIND.alu, put(block(0.09, h * 1.04, 0.13, 0.03).translate((s * w) / 2, 0, 0)));
   if (fine) for (let i = 0; i < 16; i += 1) k.add(KIND.alu, put(new THREE.BoxGeometry(w * 0.92, 0.008, 0.02).translate(0, (i / 15 - 0.5) * h * 0.92, -0.055)));
 }
 
-const slit = (x: number, y: number, z: number, w: number, h: number, turn: number, roll = 0): G => block(w, h, 0.06, 0.015).rotateZ(roll).rotateY(turn).translate(x, y, z);
-const both = (f: (s: number) => G): G[] => [1, -1].map(f);
+export const slit = (x: number, y: number, z: number, w: number, h: number, turn: number, roll = 0): G => block(w, h, 0.06, 0.015).rotateZ(roll).rotateY(turn).translate(x, y, z);
+export const both = (f: (s: number) => G): G[] => [1, -1].map(f);
 export const merged = (list: G[]): G => {
   const k = new Kit();
   k.add(KIND.black, ...list);
@@ -355,8 +355,8 @@ export const merged = (list: G[]): G => {
 /** A ring of light on a wheel. */
 const hoop = (r: number, x: number): G => new THREE.TorusGeometry(r, 0.014, 6, fine ? 60 : 30).rotateY(Math.PI / 2).translate(x, 0, 0);
 
-const CRATE: Crate = { half: 0.5, deck: 0.3, low: 0, high: 2.6, from: -2.2, step: 0.62 };
-const solidsOf = (crew: Body, tank: Solid, tail: Solid): readonly Solid[] => [tank, ...seen(crew, "paint"), tail, [[0, tank[0][1] - 1.15, 0], [0.42, 0.6, 0.8], 0.05], [[0, 2.5, -1.05], [0.8, 0.06, 0.1], 0.04]];
+export const CRATE: Crate = { half: 0.5, deck: 0.3, low: 0, high: 2.6, from: -2.2, step: 0.62 };
+export const solidsOf = (crew: Body, tank: Solid, tail: Solid): readonly Solid[] => [tank, ...seen(crew, "paint"), tail, [[0, tank[0][1] - 1.15, 0], [0.42, 0.6, 0.8], 0.05], [[0, 2.5, -1.05], [0.8, 0.06, 0.1], 0.04]];
 
 /* ---------------------------------- MB-1 Rosso --------------------------------- */
 

@@ -203,7 +203,6 @@ export class Away extends Room {
     if (match.stage === "ready") this.parade(dt);
     else this.others(dt);
     if (match.stage !== "over") match.left = Math.max(0, match.left - dt);
-    match.move();
     for (const s of match.seats) {
       Object.assign(s.at, this.wings[s.id].at);
       s.wait = Math.max(0, s.wait - dt);

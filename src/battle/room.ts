@@ -3,7 +3,7 @@
  * for practice. The same room can run on a server and hear of people's jets over the net.
  */
 import { Bot, SKILLS, type Skill } from "./bots";
-import { CENTRE, GATES, PARADE, slotAt, type Land } from "./place";
+import { CENTRE, FIELD, GATES, PARADE, slotAt, type Land } from "./place";
 import { Match, type Minutes, type Point, type Side, type Weapon } from "./rules";
 import { Shots, type Ears, type Rocket } from "./shots";
 import { CRUISE, GROUND, newWing, nose, type Wing } from "./wings";
@@ -51,6 +51,8 @@ export interface Settings {
 
 /** Seconds between two sweeps of the big radar. */
 export const SWEEP = 7;
+/** Metres from the nearest enemy that are far enough for a new jet. */
+const AWAY = 1600;
 const NAMES = ["Rook", "Sable", "Mako", "Finch", "Juno", "Tarn", "Vesna", "Bram", "Ozzy", "Kestra"];
 
 /** Names for bots that nobody else has. */
@@ -93,7 +95,7 @@ export class Room {
   public led = false;
 
   constructor(public readonly land: Land, public readonly settings: Settings, protected readonly view: Stage3D, private readonly random: () => number = Math.random, /** Tests let bots take every seat. */ alone = false) {
-    this.match = new Match({ centre: CENTRE, ground: (x, z) => land.at(x, z) }, settings.minutes, random);
+    this.match = new Match({ centre: CENTRE, wide: FIELD, ground: (x, z) => land.at(x, z) }, settings.minutes, random);
     for (const a of settings.cast ?? practice(settings, alone, random)) {
       const seat = this.match.join(a);
       this.wings.push(newWing(seat.id, a.side));
@@ -138,14 +140,13 @@ export class Room {
     this.parade(0);
   }
 
-  /** A new jet comes in where the zone is wide open and no enemy is near. */
+  /** A new jet comes in where no enemy is near, but not at the far end: it should be back in the fight soon. */
   private comeIn(w: Wing): void {
-    const { zone } = this.match;
     let best = -Infinity;
     for (let i = 0; i < 16; i += 1) {
       const a = (i / 16) * Math.PI * 2;
-      const [x, z] = [zone.x + Math.sin(a) * zone.wide * 0.78, zone.z + Math.cos(a) * zone.wide * 0.78];
-      const near = (side: number): number => Math.min(2600, ...this.wings.filter((o) => o.alive && o !== w && o.side === side).map((o) => Math.hypot(o.at.x - x, o.at.z - z)));
+      const [x, z] = [CENTRE.x + Math.sin(a) * FIELD, CENTRE.z + Math.cos(a) * FIELD];
+      const near = (side: number): number => Math.min(AWAY, ...this.wings.filter((o) => o.alive && o !== w && o.side === side).map((o) => Math.hypot(o.at.x - x, o.at.z - z)));
       // Towards the middle.
       const [dx, dz] = [-Math.sin(a), -Math.cos(a)];
       let top = 0;

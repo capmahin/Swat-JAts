@@ -6,7 +6,7 @@ import type { Actor } from "./room";
 import type { Wing } from "./wings";
 
 /** Goes up when an old game could not understand a new server. */
-export const SPEECH = 2;
+export const SPEECH = 3;
 /** Letters of a room's name. None that look alike. */
 const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 export const CODE = /^[A-HJ-NP-Z]{5}$/;
@@ -70,7 +70,6 @@ export interface MatchState {
   winner: Side;
   draw: boolean;
   why: "down" | "time";
-  end: [number, number];
   seats: SeatState[];
   /** Kind, x y z, and whether it is there. */
   crates: Array<[number, number, number, number, 0 | 1]>;
@@ -119,7 +118,7 @@ export function row(w: Wing, s: Seat, led: boolean, gun: Point | null): Row {
 
 export function stateOf(m: Match): MatchState {
   return {
-    stage: m.stage, jets: [...m.jets], winner: m.winner, draw: m.draw, why: m.why, end: [m.end.x, m.end.z],
+    stage: m.stage, jets: [...m.jets], winner: m.winner, draw: m.draw, why: m.why,
     seats: m.seats.map((s) => [s.alive ? 1 : 0, near(s.health, 10), near(s.armour, 10), RACKS.map((k) => s.pack.rack[k]), s.pack.flares, (s.pack.gun ? 1 : 0) | (s.bot ? 2 : 0), s.downs, s.lost, s.crates]),
     crates: m.crates.map((c) => [FINDS.findIndex((f) => f.id === c.kind), c.at.x, c.at.y, c.at.z, c.wait > 0 ? 0 : 1]),
   };
@@ -129,7 +128,6 @@ export function stateOf(m: Match): MatchState {
 export function take(m: Match, state: MatchState, seat: (i: number) => number): void {
   Object.assign(m, { stage: state.stage, winner: state.winner, draw: state.draw, why: state.why });
   [m.jets[0], m.jets[1]] = state.jets;
-  [m.end.x, m.end.z] = state.end;
   state.seats.forEach(([alive, health, armour, rack, flares, gear, downs, lost, crates], i) => {
     const s = m.seats[seat(i)];
     Object.assign(s, { alive: alive === 1, health, armour, downs, lost, crates, bot: (gear & 2) > 0 });

@@ -7,7 +7,7 @@ import type { MissileId } from "../game/rack";
 /** The two teams: orange and blue. Side 0 is always Ember. */
 export type Role = "ember" | "frost";
 export type Side = 0 | 1;
-export type Weapon = MissileId | "gun" | "power" | "ground" | "zone";
+export type Weapon = MissileId | "gun" | "power" | "ground";
 export type Stage = "ready" | "fight" | "over";
 export type Point = { x: number; y: number; z: number };
 
@@ -34,47 +34,6 @@ export const jetsFor = (minutes: Minutes, size: readonly [number, number]): numb
 /** What one hit takes away. Missiles have their own way of spreading it, see shots.ts. */
 export const HURT = { gun: 4, strongGun: 16 / 3, power: 50, hunter: 45, swarm: 9, cluster: 40, shock: 45, inferno: 100 };
 
-/* ---------------------------------- Zone --------------------------------- */
-
-/** The zone: how wide it is, from when until when it closes to that (in parts of the match), and what a second outside takes away. */
-const RINGS = [
-  { wide: 2700, from: 0, to: 0, burn: 4 },
-  { wide: 1900, from: 0.16, to: 0.28, burn: 5 },
-  { wide: 1350, from: 0.4, to: 0.5, burn: 7 },
-  { wide: 950, from: 0.62, to: 0.71, burn: 9 },
-  { wide: 650, from: 0.84, to: 0.92, burn: 12 },
-];
-export interface Zone {
-  x: number;
-  z: number;
-  wide: number;
-  burn: number;
-  /** It is closing just now. */
-  closing: boolean;
-  /** Where it will stand next, and seconds until it starts to close. No seconds are left after the last time. */
-  next: { x: number; z: number; wide: number };
-  wait: number;
-}
-
-/** The zone at a moment: `gone` of `all` seconds are over, it starts round `from` and ends round `end`. */
-function zoneAt(gone: number, all: number, from: { x: number; z: number }, end: { x: number; z: number }, out: Zone): void {
-  const t = gone / all;
-  const first = RINGS[0].wide;
-  const last = RINGS[RINGS.length - 1].wide;
-  // Each ring lies inside the one before.
-  const at = (wide: number): { x: number; z: number; wide: number } => {
-    const k = (first - wide) / (first - last);
-    return { x: from.x + (end.x - from.x) * k, z: from.z + (end.z - from.z) * k, wide };
-  };
-  let i = RINGS.length - 1;
-  while (i > 0 && t < RINGS[i].from) i -= 1;
-  const here = RINGS[i];
-  const k = here.to > here.from ? Math.min(1, (t - here.from) / (here.to - here.from)) : 1;
-  const before = RINGS[Math.max(0, i - 1)].wide;
-  const next = k < 1 ? here : RINGS[i + 1];
-  Object.assign(out, at(before + (here.wide - before) * k), { burn: here.burn, closing: k < 1, next: at((next ?? here).wide), wait: k < 1 || !next ? 0 : (next.from - t) * all });
-}
-
 /* --------------------------------- Crates -------------------------------- */
 
 export type Find = MissileId | "armour" | "repair" | "flares" | "gun";
@@ -85,7 +44,7 @@ export interface Goods {
   /** How often one of this kind is there, compared with the others. */
   often: number;
 }
-/** What floats in the arena. Whoever flies through a crate has it. */
+/** What floats over the battlefield. Whoever flies through a crate has it. */
 export const FINDS: readonly Goods[] = [
   { id: "hunter", name: "2 Hunter", color: "#ffd76a", often: 5 },
   { id: "swarm", name: "Swarm", color: "#e06bff", often: 4 },
@@ -140,8 +99,6 @@ export interface Seat {
   lost: number;
   crates: number;
   at: Point;
-  /** Seconds outside the zone that have not hurt yet. */
-  out: number;
   /** Seconds since the last hit. */
   calm: number;
 }
@@ -153,12 +110,13 @@ export type News =
   | { what: "down"; who: number; by: number; weapon: Weapon }
   /** Somebody has a new jet, or there is none left for them. */
   | { what: "back" | "out"; who: number }
-  | { what: "crate"; who: number; kind: Find }
-  | { what: "zone" };
+  | { what: "crate"; who: number; kind: Find };
 
 /** What the rules have to know of the place. */
 export interface Arena {
   centre: { x: number; z: number };
+  /** Crates float this far from the centre at most. */
+  wide: number;
   /** The height of the ground, or of the sea. */
   ground(x: number, z: number): number;
 }
@@ -180,9 +138,6 @@ export class Match {
   public left = TIME.ready;
   /** Jets each team still has: in the air, on the way, and in reserve. At 0 the team has lost. */
   public readonly jets: [number, number] = [0, 0];
-  /** Where the zone ends. */
-  public readonly end: { x: number; z: number };
-  public readonly zone: Zone = { x: 0, z: 0, wide: 0, burn: 0, closing: false, next: { x: 0, z: 0, wide: 0 }, wait: 0 };
   public readonly crates: Crate[] = [];
   public winner: Side = 0;
   /** The match ended with nobody ahead. */
@@ -190,17 +145,12 @@ export class Match {
   public why: "down" | "time" = "down";
   public news: News[] = [];
 
-  constructor(public readonly arena: Arena, public readonly minutes: Minutes, private readonly random: () => number = Math.random) {
-    const w = random() * Math.PI * 2;
-    const far = Math.sqrt(random()) * 1000;
-    this.end = { x: Math.round(arena.centre.x + Math.sin(w) * far), z: Math.round(arena.centre.z + Math.cos(w) * far) };
-    this.move();
-  }
+  constructor(public readonly arena: Arena, public readonly minutes: Minutes, private readonly random: () => number = Math.random) {}
 
   public join(who: Joining): Seat {
     const seat: Seat = {
       id: this.seats.length, name: who.name, side: who.side, bot: who.bot, phone: who.phone ?? false, jet: who.jet, alive: true, wait: 0, safe: 0, health: HEALTH, armour: 0, pack: packed(),
-      downs: 0, lost: 0, crates: 0, at: { x: 0, y: 0, z: 0 }, out: 0, calm: 0,
+      downs: 0, lost: 0, crates: 0, at: { x: 0, y: 0, z: 0 }, calm: 0,
     };
     this.seats.push(seat);
     return seat;
@@ -244,27 +194,17 @@ export class Match {
     this.news.push({ what: "stage", stage });
   }
 
-  /** Puts the zone where it is at this moment. */
-  public move(): void {
-    zoneAt(this.gone, this.minutes * 60, this.arena.centre, this.end, this.zone);
-  }
-
-  /** Metres a place lies inside the zone, or outside if less than 0. */
-  public inside(p: { x: number; z: number }): number {
-    return this.zone.wide - Math.hypot(p.x - this.zone.x, p.z - this.zone.z);
-  }
-
   /* --------------------------------- Crates -------------------------------- */
 
-  /** A new crate, in a place that will be in the zone for a while. */
+  /** A new crate, anywhere over the battlefield. */
   private place(c: Crate): void {
-    const { next } = this.zone;
+    const { centre, wide } = this.arena;
     let pick = this.random() * FINDS.reduce((n, f) => n + f.often, 0);
     c.kind = FINDS.find((f) => (pick -= f.often) <= 0)?.id ?? "hunter";
     for (let i = 0; i < 8; i += 1) {
       const w = this.random() * Math.PI * 2;
-      const far = Math.sqrt(this.random()) * next.wide * 0.85;
-      c.at = { x: Math.round(next.x + Math.sin(w) * far), y: 0, z: Math.round(next.z + Math.cos(w) * far) };
+      const far = Math.sqrt(this.random()) * wide;
+      c.at = { x: Math.round(centre.x + Math.sin(w) * far), y: 0, z: Math.round(centre.z + Math.cos(w) * far) };
       // Not two in one place.
       if (this.crates.every((o) => o === c || Math.hypot(o.at.x - c.at.x, o.at.z - c.at.z) > 420)) break;
     }
@@ -307,7 +247,7 @@ export class Match {
     return true;
   }
 
-  /** `by` is -1 for the zone. Friends are never hurt, nor a jet that has only just come back. */
+  /** Friends are never hurt, nor a jet that has only just come back. */
   public hurt(who: number, by: number, weapon: Weapon, amount: number): void {
     const s = this.seats[who];
     const from = this.seats[by];
@@ -327,7 +267,7 @@ export class Match {
   }
 
   private lose(s: Seat, by: number, weapon: Weapon): void {
-    s.health = s.armour = s.safe = s.out = 0;
+    s.health = s.armour = s.safe = 0;
     s.alive = false;
     s.lost += 1;
     if (this.seats[by]) this.seats[by].downs += 1;
@@ -339,7 +279,7 @@ export class Match {
   }
 
   private back(s: Seat): void {
-    Object.assign(s, { alive: true, wait: 0, safe: TIME.safe, health: HEALTH, armour: this.plates(s.side), pack: packed(), out: 0 });
+    Object.assign(s, { alive: true, wait: 0, safe: TIME.safe, health: HEALTH, armour: this.plates(s.side), pack: packed() });
     this.news.push({ what: "back", who: s.id });
   }
 
@@ -360,9 +300,6 @@ export class Match {
       if (this.left <= 0) this.enter("fight", this.minutes * 60);
       return;
     }
-    const was = this.zone.closing;
-    this.move();
-    if (this.zone.closing && !was) this.news.push({ what: "zone" });
     for (const s of this.seats) {
       if (!s.alive) {
         if (s.wait > 0 && (s.wait = Math.max(0, s.wait - dt)) <= 0) this.back(s);
@@ -370,19 +307,10 @@ export class Match {
       }
       s.safe = Math.max(0, s.safe - dt);
       if ((s.calm += dt) > MEND.after) s.armour = Math.max(s.armour, Math.min(this.plates(s.side), s.armour + (this.plates(s.side) / MEND.whole) * dt));
-      s.out = this.inside(s.at) < 0 ? s.out + dt : 0;
-      if (s.out < 1) continue;
-      s.out -= 1;
-      this.hurt(s.id, -1, "zone", this.zone.burn);
     }
     for (const c of this.crates) {
       if (c.wait > 0) {
         if ((c.wait -= dt) <= 0) this.place(c);
-        continue;
-      }
-      // One that the zone has left behind goes somewhere else.
-      if (this.inside(c.at) < -60) {
-        c.wait = 3;
         continue;
       }
       const near = this.seats.find((s) => s.alive && gap(s.at, c.at) < REACH && this.wants(s, c.kind));

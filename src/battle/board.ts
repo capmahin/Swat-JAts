@@ -58,10 +58,6 @@ export interface BattleHud {
   safe: boolean;
   /** Whom a player without a jet is watching. */
   watching: string | null;
-  /** The zone: outside it, closing just now, and seconds until it closes again (0: never). */
-  outside: boolean;
-  closing: boolean;
-  closes: number;
   news: Line[];
   board: Row[][];
   /** The player list is open. */
@@ -82,7 +78,7 @@ export function report(room: Room, me: number, n: News, id: number): Line | null
   if (n.what !== "down") return null;
   const mine = n.by === me || n.who === me;
   if (n.by >= 0) return { id, text: "", by: tag(n.by), who: tag(n.who), with: weapon(n.weapon), mine };
-  return { id, text: n.weapon === "zone" ? "stayed outside the zone" : "crashed", who: tag(n.who), mine };
+  return { id, text: "crashed", who: tag(n.who), mine };
 }
 
 /** The name of a crate, as it is shown when somebody has taken it. */
@@ -92,7 +88,6 @@ export function board(room: Room, me: number, more: { loading: boolean; watching
   const { match } = room;
   const s = match.seats[me];
   const other = s.side === 0 ? 1 : 0;
-  const { zone } = match;
   const life = (x: (typeof match.seats)[number]): Life => (x.alive ? "up" : x.wait > 0 ? "back" : "out");
   const sides = [s.side, other] as const;
   return {
@@ -100,7 +95,6 @@ export function board(room: Room, me: number, more: { loading: boolean; watching
     jets: [match.jets[s.side], match.jets[other]], all: more.all, lives: [match.team(s.side).map(life), match.team(other).map(life)],
     health: Math.ceil((s.health / HEALTH) * 100), armour: Math.ceil(s.armour), flares: s.pack.flares, gun: s.pack.gun, rack: RACK.map((r) => s.pack.rack[r.id]),
     alive: s.alive, back: Math.ceil(s.wait), safe: s.alive && s.safe > 0, watching: s.alive || more.watching < 0 ? null : match.seats[more.watching].name,
-    outside: match.stage === "fight" && s.alive && match.inside(s.at) < 0, closing: zone.closing, closes: Math.ceil(zone.wait),
     news: more.news, listed: more.listed, won: !match.draw && match.winner === s.side, draw: match.draw, why: match.why,
     board: sides.map((side) =>
       match.team(side).map((x) => ({ id: x.id, name: x.name, me: x.id === me, bot: x.bot, phone: x.phone, life: life(x), downs: x.downs, lost: x.lost, crates: x.crates })).sort((x, y) => y.downs - x.downs || x.lost - y.lost),

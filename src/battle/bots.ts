@@ -77,7 +77,7 @@ export class Bot {
   /** One step. True when it has flown into the ground. */
   public fly(dt: number): boolean {
     const { room, wing: w } = this;
-    const { match, land } = room;
+    const { land } = room;
     this.look(dt);
     if ((this.thinkT -= dt) <= 0) {
       this.thinkT = 0.2 + this.random() * 0.1;
@@ -115,13 +115,9 @@ export class Bot {
       gas = 1;
       hot = this.skill.nerve > 0.5;
     }
-    // Not out of the arena.
+    // Not off the battlefield.
     const [ox, oz] = [w.at.x - CENTRE.x, w.at.z - CENTRE.z];
     if (Math.hypot(ox, oz) > EDGE - 180 && ox * w.way.x + oz * w.way.z > 0) x = clamp(-turnBetween(Math.atan2(ox, oz) - w.yaw) * 2, -1, 1);
-    // Nor out of the zone.
-    const { zone } = match;
-    const [zx, zz] = [w.at.x - zone.x, w.at.z - zone.z];
-    if (match.inside(w.at) < 130 && zx * w.way.x + zz * w.way.z > 0) x = clamp(-turnBetween(Math.atan2(zx, zz) - w.yaw) * 2, -1, 1);
     // And not into a mountain: the nose goes up as early as the climb needs, and where a wall is too steep the jet turns along it.
     const need = this.rise(w.yaw - x * 0.25, 1);
     if (need > 0.62) {
@@ -231,19 +227,14 @@ export class Bot {
     return carried(pack) < 1 ? 1100 : carried(pack) < 3 ? 600 : 250;
   }
 
-  /** Where to go while there is nobody to fight: into the zone, to a crate, or to the last place an enemy was seen. */
+  /** Where to go while there is nobody to fight: to a crate, or to the last place an enemy was seen. */
   private plan(): void {
     const { room, seat, wing: w } = this;
     const { match } = room;
-    const { zone } = match;
-    const middle = { x: zone.next.x, y: Math.max(260, room.land.at(zone.next.x, zone.next.z) + 130), z: zone.next.z };
-    const late = zone.closing || zone.wait < 14;
-    const safe = late ? zone.next.wide - Math.hypot(w.at.x - zone.next.x, w.at.z - zone.next.z) : match.inside(w.at);
-    if (safe < 90) return this.go(middle, 0, match.inside(w.at) < 90);
     let crate: Crate | null = null;
     let best = 0;
     for (const c of match.crates) {
-      if (c.wait > 0 || match.inside(c.at) < 0) continue;
+      if (c.wait > 0) continue;
       // It does not change its mind half way.
       const v = this.worth(c.kind) * (0.7 + this.skill.nerve) + (c === this.crate ? 200 : 0) - gap(w.at, c.at);
       if (v > best) [best, crate] = [v, c];
@@ -257,7 +248,7 @@ export class Bot {
       // Friends spread: each has a liking for another enemy.
       if (at && m.alive && gap(at, w.at) * (1 + ((m.id + seat.id) % 3) * 0.25) < near) [near, prey] = [gap(at, w.at) * (1 + ((m.id + seat.id) % 3) * 0.25), at];
     }
-    if (!prey) return this.go(middle, 420, false);
+    if (!prey) return this.go({ x: CENTRE.x, y: Math.max(260, room.land.at(CENTRE.x, CENTRE.z) + 130), z: CENTRE.z }, 420, false);
     this.go({ x: prey.x, y: Math.max(prey.y, room.land.at(prey.x, prey.z) + 90), z: prey.z }, 220, gap(prey, w.at) > 1500 - this.skill.nerve * 700);
   }
 

@@ -5608,16 +5608,6 @@ export class Flight3D {
     return [dx * c - dz * s, dx * s + dz * c];
   }
 
-  private rings(): HudState["rings"] {
-    if (!this.battle || this.battle.loading) return undefined;
-    const { zone } = this.battle.room.match;
-    const ring = (z: { x: number; z: number; wide: number }): { x: number; y: number; r: number } => {
-      const [x, y] = this.scope(z.x, z.z);
-      return { x: Math.round(x * 50) / 50, y: Math.round(y * 50) / 50, r: Math.round((z.wide / RADAR) * 50) / 50 };
-    };
-    return [ring(zone), ring(zone.next)];
-  }
-
   private blips(): HudState["blips"] {
     const out: HudState["blips"] = [];
     const push = (p: V3, k: number): void => {
@@ -5653,7 +5643,7 @@ export class Flight3D {
       wingman: this.wings > 0, drones: this.wings, buoys: this.jammers, od: Math.ceil(this.overdrive), ghost: Math.ceil(this.ghost), magnet: Math.ceil(this.magnet),
       acc: this.shots > 0 ? Math.min(100, Math.round((50 * this.hits) / this.shots)) : 100, time: Math.floor(this.runTime),
       xp: clamp(this.xp / this.xpNeed, 0, 1), pilotLv: this.pilotLv, mote: false, bossKills: this.bossKills, boss: boss?.name, pipMode: this.pipMode, plan: [...this.plan],
-      blips: this.blips(), rings: this.rings(), act: actForSector(this.level), comms: this.comms, rank: this.rank, missileTier: this.missileTier, laserLv: this.laserLv,
+      blips: this.blips(), act: actForSector(this.level), comms: this.comms, rank: this.rank, missileTier: this.missileTier, laserLv: this.laserLv,
       rack: { pick: this.rackPick, ready: RACK.map((x, i) => Math.round(50 * (1 - this.rackT[i] / x.reload)) / 50), view: this.chaseOn, watching: this.chase !== null },
       weather: LOOKS[this.weather].name,
       battle: this.battle?.hud,

@@ -2,8 +2,10 @@
 import type { Point, Side } from "./rules";
 
 export const CENTRE = { x: 3550, z: 8250 };
-/** Jets are turned back beyond this distance from the centre. */
-export const EDGE = 2700;
+/** The battlefield is open: no wall, and nothing hurts out there. Only this far from the centre jets are turned back, because the heights below end soon after. */
+export const EDGE = 3300;
+/** Crates float, and new jets come in, no further than this from the centre. */
+export const FIELD = 1900;
 /** Where a team is when the fight begins, and the way it looks. Side 0 comes from the west, side 1 from the east. */
 export const GATES: ReadonlyArray<Point & { yaw: number }> = [
   { x: 1400, y: 360, z: 8250, yaw: -Math.PI / 2 },

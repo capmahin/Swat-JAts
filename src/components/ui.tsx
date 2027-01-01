@@ -1288,24 +1288,6 @@ export function Radar({ hud }: { hud: HudState }): ReactNode {
         ctx.stroke();
       }
 
-      // The zone of Team Battle: where it stands, and dashed where it will stand next.
-      const { rings } = hudRef.current;
-      if (rings) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(c, c, r, 0, Math.PI * 2);
-        ctx.clip();
-        rings.forEach((z, i) => {
-          ctx.beginPath();
-          ctx.arc(c + z.x * (r - 4), c + z.y * (r - 4), z.r * (r - 4), 0, Math.PI * 2);
-          ctx.setLineDash(i ? [3, 3] : []);
-          ctx.strokeStyle = i ? "rgba(255,255,255,0.55)" : "#ff4a78";
-          ctx.lineWidth = i ? 1 : 1.8;
-          ctx.stroke();
-        });
-        ctx.restore();
-      }
-
       // Contacts.
       for (const b of hudRef.current.blips) {
         const bx = c + b.x * (r - 4);

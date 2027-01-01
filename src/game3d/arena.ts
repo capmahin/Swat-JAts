@@ -1,67 +1,7 @@
-/** What stands in the air of Team Battle: the wall of light round the zone, and the crates. */
+/** What stands in the air of Team Battle: the crates. */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { FINDS, type Crate, type Zone } from "../battle/rules";
-import { detail } from "./detail";
-
-/** How high the wall stands over the sea. Jets can't fly over it. */
-const HIGH = 1500;
-
-/** One open cylinder round the zone. Hatched lines run up it, and it is brightest at its foot. */
-class Wall {
-  public readonly mesh: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
-  private heat = 0;
-
-  constructor() {
-    this.mesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(1, 1, 1, detail.phone ? 72 : 128, 1, true).translate(0, 0.5, 0),
-      new THREE.ShaderMaterial({
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-        uniforms: { uTime: { value: 0 }, uWide: { value: 1 }, uHeat: { value: 0 } },
-        vertexShader: /* glsl */ `
-          varying vec3 vAt;
-          varying float vArc;
-          void main() {
-            vec4 w = modelMatrix * vec4(position, 1.0);
-            vAt = w.xyz;
-            vArc = uv.x;
-            gl_Position = projectionMatrix * viewMatrix * w;
-          }`,
-        fragmentShader: /* glsl */ `
-          uniform float uTime, uWide, uHeat;
-          varying vec3 vAt;
-          varying float vArc;
-          void main() {
-            float d = distance(vAt, cameraPosition);
-            // A whole number of lines fits round the wall, or else there would be a seam.
-            float n = floor(uWide * 6.2832 / 70.0);
-            float v = fract(vArc * n + vAt.y / 70.0 - uTime * 0.25);
-            float line = smoothstep(0.84, 0.94, v) * (1.0 - smoothstep(0.96, 1.0, v));
-            // From afar the lines run together.
-            line = mix(line, 0.1, smoothstep(500.0, 1700.0, d));
-            float band = smoothstep(0.97, 1.0, fract(vAt.y / 260.0 - uTime * 0.05));
-            float up = 1.0 - smoothstep(150.0, ${HIGH}.0, vAt.y);
-            float foot = exp(-max(0.0, vAt.y) / 45.0);
-            float a = (0.035 + line * 0.30 + band * 0.18) * up + foot * 0.22;
-            a *= smoothstep(6.0, 110.0, d) * (1.0 + uHeat * 1.1);
-            gl_FragColor = vec4(mix(vec3(1.0, 0.16, 0.42), vec3(1.0, 0.32, 0.2), uHeat) * a, 1.0);
-          }`,
-      }),
-    );
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 3;
-  }
-
-  public update(time: number, dt: number, z: Zone): void {
-    const u = this.mesh.material.uniforms;
-    this.heat += ((z.closing ? 0.7 + Math.sin(time * 5) * 0.3 : 0) - this.heat) * Math.min(1, dt * 5);
-    u.uTime.value = time;
-    u.uWide.value = z.wide;
-    u.uHeat.value = this.heat;
-    this.mesh.position.set(z.x, 0, z.z);
-    this.mesh.scale.set(z.wide, HIGH, z.wide);
-  }
-}
+import { FINDS, type Crate } from "../battle/rules";
 
 const MOST = 12;
 
@@ -128,25 +68,23 @@ class Crates {
 }
 
 export class Arena3D {
-  private readonly wall = new Wall();
   private readonly crates = new Crates();
 
   constructor(scene: THREE.Scene) {
-    scene.add(this.wall.mesh, ...this.crates.all);
+    scene.add(...this.crates.all);
   }
 
   /** `near` puts all crates there, so that they are drawn once before the fight. */
-  public update(time: number, dt: number, zone: Zone, crates: readonly Crate[], near?: THREE.Vector3): void {
-    this.wall.update(time, dt, zone);
+  public update(time: number, crates: readonly Crate[], near?: THREE.Vector3): void {
     this.crates.update(time, crates, near);
   }
 
   public dispose(): void {
-    for (const m of [this.wall.mesh, ...this.crates.all]) {
+    for (const m of this.crates.all) {
       m.removeFromParent();
       m.geometry.dispose();
       (m.material as THREE.Material).dispose();
-      if (m instanceof THREE.InstancedMesh) m.dispose();
+      m.dispose();
     }
   }
 }

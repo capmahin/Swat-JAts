@@ -125,7 +125,7 @@ Press **Team Battle** in the menu and choose:
 In the battle:
 
 - Who is shot down gets the next jet after 5 seconds, as long as the team has one
-- The red wall closes in. Outside it you lose health
+- The sky is open: no zone, no wall. Only at the far edge your jet turns back by itself
 - Fly through crates for missiles, armour, repairs, flares and a stronger gun
 - A jet that touches the ground or the sea explodes
 
@@ -148,7 +148,7 @@ npm run server:up
 
 The first command opens the browser, where you allow it. The second one puts the server online and writes its address into `src/battle/address.ts`. Then commit and push. Until an address is there, the game shows only the matches against bots. If the game gets a new web address, add it to `SITES` in `server/wrangler.jsonc` and run `npm run server:up` again. To try everything on your own computer, run `npm run server:try` in one window and `npm run dev` in another: the game from `npm run dev` always uses the server on your own computer.
 
-Where to find it: rules, bots and flying are in `src/battle/` and know nothing about the browser. `keeper.ts` is one room on the server, `line.ts` and `away.ts` are the player's side of it, `wire.ts` is the language between them. The server itself is `server/index.ts`. The 3D picture is `src/game3d/battle.ts`, with the red wall and the crates in `arena.ts` and burning jets on their way down in `falls.ts`. The screens are `src/components/battle.tsx` and `friends.tsx` with `src/battle.css`. On the CrazyGames site and in the classic version the button is hidden.
+Where to find it: rules, bots and flying are in `src/battle/` and know nothing about the browser. `keeper.ts` is one room on the server, `line.ts` and `away.ts` are the player's side of it, `wire.ts` is the language between them. The server itself is `server/index.ts`. The 3D picture is `src/game3d/battle.ts`, with the crates in `arena.ts` and burning jets on their way down in `falls.ts`. The screens are `src/components/battle.tsx` and `friends.tsx` with `src/battle.css`. On the CrazyGames site and in the classic version the button is hidden.
 
 ### On a phone
 

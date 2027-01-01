@@ -137,7 +137,7 @@ export function BattleLobby({ jet, pictures, friends, withFriends, onStart, onCl
           <div className="bt-how">
             <ol>
               <li><b>Shoot down all enemy jets.</b> The team that has none left loses. Longer matches have more jets.</li>
-              <li><b>Stay in the zone.</b> The red wall closes in, and outside it you lose health.</li>
+              <li><b>The sky is open.</b> Fly where you like. The radar finds every enemy again and again.</li>
               <li><b>Fly through the crates</b> for missiles, armour and repairs.</li>
               <li><b>Do not touch the ground or the sea:</b> your jet explodes.</li>
             </ol>
@@ -184,14 +184,6 @@ function Flying({ list, role }: { list: Life[]; role: Role }): ReactNode {
   );
 }
 
-/** What matters just now, in one line. */
-function goal(b: BattleHud): string {
-  if (b.stage === "ready") return "Shoot down all enemy jets";
-  if (b.stage !== "fight") return "";
-  if (b.closing) return "The zone is closing";
-  return b.closes > 0 && b.closes <= 20 ? `The zone closes in ${b.closes}` : "";
-}
-
 const jets = (n: number): string => (n === 1 ? "1 jet" : `${n} jets`);
 
 function NewsLine({ n }: { n: Line }): ReactNode {
@@ -208,8 +200,6 @@ function NewsLine({ n }: { n: Line }): ReactNode {
 /** Clock, jets left, health and news, over the flying picture. */
 export function BattleStatus({ b, touch, onList }: { b: BattleHud; touch: boolean; onList: (open: boolean) => void }): ReactNode {
   const theirs = other(b.role);
-  const hot = b.stage === "fight" && b.closing;
-  const line = goal(b);
   const top = (
     <>
       <Flying list={b.lives[0]} role={b.role} />
@@ -229,7 +219,7 @@ export function BattleStatus({ b, touch, onList }: { b: BattleHud; touch: boolea
         ) : (
           <div className="bt-top">{top}</div>
         )}
-        {line ? <p className={`bt-goal ${hot ? "is-hot" : ""}`}>{line}</p> : null}
+        {b.stage === "ready" ? <p className="bt-goal">Shoot down all enemy jets</p> : null}
       </div>
 
       <ul className="bt-news" aria-live="polite">

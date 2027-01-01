@@ -1,6 +1,6 @@
 # Team Battle: the rules
 
-1 January 2027. Two teams of jets fight in the air until one team has no jet left. You play against bots, or with friends in a room. Jets only, for now.
+2 January 2027. Two teams of jets fight in the air until one team has no jet left. You play against bots, or with friends in a room. Jets only, for now.
 
 ## 1. How to win
 
@@ -46,23 +46,17 @@ A jet that touches the ground or the sea **explodes**, whatever health it had. I
 
 In the missions it is the same. The auto pilot keeps your jet out of the ground.
 
-## 5. The zone
+## 5. The battlefield
 
-A wall of red light stands round the arena. It closes in four times, to a place that is different in every match. The radar shows the zone, and a thin circle where it will be next.
+The battlefield is **open**. No wall closes in, and no place takes your health. It is about 22 km wide, as the game shows distances: a long island with mountains in the middle, and open sea all round.
 
-| Part of the match | Width of the zone, from its middle | Health lost each second outside |
-| --- | --- | --- |
-| Start | 2700 m | 4 |
-| First time | 1900 m | 5 |
-| Second time | 1350 m | 7 |
-| Third time | 950 m | 9 |
-| Last time | 650 m | 12 |
+Only at the far edge, 11 km from the middle, your jet turns back by itself. That costs no health.
 
-The health you lose outside is taken from your armour first.
+Nobody can hide for long: every 7 seconds the big radar shows where all enemies are. A new jet comes in away from the enemies, but near enough to be back in the fight soon.
 
 ## 6. Crates
 
-Every jet has 100 health, a gun that never runs empty, 2 Hunter missiles and 2 flares. Everything else floats in the arena. **Fly through a crate to take it.** The light beam shows it from afar.
+Every jet has 100 health, a gun that never runs empty, 2 Hunter missiles and 2 flares. Everything else floats over the battlefield. **Fly through a crate to take it.** The light beam shows it from afar.
 
 | Crate | What it gives |
 | --- | --- |
@@ -128,7 +122,7 @@ All rooms together share this. Most matches end earlier and use less. Matches ag
 
 ## 12. How it is built
 
-A small server on Cloudflare keeps one room: clock, zone, crates, health, missiles, bots and result, so all players see the same. Each player flies their own jet on their own device, and the hits of their gun are counted there, so that nothing feels late. Vercel keeps hosting the game.
+A small server on Cloudflare keeps one room: clock, crates, health, missiles, bots and result, so all players see the same. Each player flies their own jet on their own device, and the hits of their gun are counted there, so that nothing feels late. Vercel keeps hosting the game.
 
 After every change of these rules the server has to be put online again (README, "Team Battle").
 

@@ -1,5 +1,5 @@
 /**
- * Team Battle as the player sees it: the other jets, the zone, the crates, bullets and missiles, and what is
+ * Team Battle as the player sees it: the other jets, the crates, bullets and missiles, and what is
  * painted over the picture. What counts is worked out by the room (src/battle), which knows nothing of pictures.
  */
 import * as THREE from "three";
@@ -259,7 +259,7 @@ export class Battle {
     const known = this.land.read(detail.phone ? 12 : 30);
     this.warmed += 1;
     for (const [i, c] of this.crafts.entries()) if (c) this.near(c.root, i);
-    this.arena.update(this.warmed * 0.02, 0.02, this.room.match.zone, this.room.match.crates, this.host.camera.getWorldDirection(this.a).multiplyScalar(160).add(this.host.camera.position));
+    this.arena.update(this.warmed * 0.02, this.room.match.crates, this.host.camera.getWorldDirection(this.a).multiplyScalar(160).add(this.host.camera.position));
     if (!known || !landed || this.warmed < 8) return;
     const { online } = this;
     if (online) {
@@ -296,7 +296,7 @@ export class Battle {
     return true;
   }
 
-  /** Steers back before the edge of the arena is reached. */
+  /** Steers back before the edge of the battlefield is reached. */
   public fence(pos: V3, yaw: number, stick: number): number {
     const [x, z] = [pos.x - CENTRE.x, pos.z - CENTRE.z];
     const far = Math.hypot(x, z);
@@ -357,7 +357,7 @@ export class Battle {
     this.smokeT += dt;
     this.pose(dt);
     this.draw();
-    this.arena.update(time, dt, room.match.zone, room.match.crates);
+    this.arena.update(time, room.match.crates);
     this.warn(dt);
     this.newsAt = this.newsAt.map((t) => t + dt);
     while (this.newsAt[0] > 6.5) {
@@ -412,10 +412,6 @@ export class Battle {
         host.sfx.play("powerup");
       }
     }
-    if (n.what === "zone") {
-      host.float("THE ZONE IS CLOSING", "#ff7a9a", 18);
-      host.sfx.play("klaxon", 1.2);
-    }
     if (n.what !== "stage") return;
     if (n.stage === "fight") {
       const [mine, theirs] = [match.team(this.mySide).length, match.team((1 - this.mySide) as Side).length];
@@ -452,7 +448,7 @@ export class Battle {
     if (who !== ME) return;
     host.shake(1.4);
     const sea = this.land.at(w.at.x, w.at.z) < 1;
-    host.float(weapon === "ground" ? (sea ? "YOU HIT THE SEA" : "YOU HIT THE GROUND") : by < 0 ? "YOU STAYED OUTSIDE THE ZONE" : `${seats[by].name.toUpperCase()} GOT YOU`, "#ff7a6c", 20);
+    host.float(weapon === "ground" ? (sea ? "YOU HIT THE SEA" : "YOU HIT THE GROUND") : `${seats[by].name.toUpperCase()} GOT YOU`, "#ff7a6c", 20);
   }
 
   private blast(r: Rocket, cause: number): void {
@@ -622,7 +618,7 @@ export class Battle {
 
   /** Names of friends, crates, where enemies were last, warnings and hits, painted over the picture. */
   public paint(brush: Brush, pos: V3, fwd: V3, speed: number, lock: number): void {
-    const { g, W, H, small, pad, time, project, edge, text, mono } = brush;
+    const { g, W, H, small, project, edge, text, mono } = brush;
     const { match, wings } = this.room;
     const me = match.seats[ME];
     const p = new V3();
@@ -719,20 +715,10 @@ export class Battle {
         }
       }
       this.signs(brush, fwd);
-      const off = match.inside(pos);
-      if (fight && off < 0) {
-        const { zone } = match;
-        edge(at.set(zone.x, pos.y, zone.z), "#ff7a9a", km(-off));
-        const y = H * (pad ? 0.22 : 0.2);
-        g.font = mono(small ? 14 : 18, 800);
-        if (Math.sin(time * 9) > -0.5) text("OUTSIDE THE ZONE", W / 2, y, "#ff5a7e");
-        g.font = mono(small ? 10 : 12, 700);
-        text(`FLY BACK · ${Math.ceil(-off)} M`, W / 2, y + (small ? 16 : 21), "#ffffff");
-      }
     }
-    if (this.outT > 0 && me.alive && match.inside(pos) >= 0) {
+    if (this.outT > 0 && me.alive) {
       g.font = mono(small ? 13 : 17, 800);
-      text("EDGE OF THE BATTLE · TURNING BACK", W / 2, H * 0.3, "#ffd76a");
+      text("EDGE OF THE BATTLEFIELD · TURNING BACK", W / 2, H * 0.3, "#ffd76a");
     }
   }
 

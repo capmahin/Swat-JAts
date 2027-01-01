@@ -1,7 +1,7 @@
 /**
  * Keeps one room for friends: who is in it, the lobby, and the match. It runs on the server, but knows nothing of
  * Cloudflare, so that tests can run it anywhere. A person flies their own jet and says where it is. Everything else
- * happens here: clock, zone, crates, health, missiles and bots.
+ * happens here: clock, crates, health, missiles and bots.
  */
 import { botNames, Room, type Actor, type Stage3D } from "./room";
 import { CENTRE, EDGE, type Land } from "./place";

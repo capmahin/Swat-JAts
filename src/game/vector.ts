@@ -891,8 +891,8 @@ export const JET_STYLES: readonly JetStyle[] = [
   },
   {
     id: "mb3",
-    trait: "Quick hands · fastest guns of all bikes",
-    ability: "Fastest guns · sharp in traffic",
+    trait: "Quick hands · first one into every gap",
+    ability: "Changes lane in a blink · sharp in traffic",
     speedMul: 1.16,
     hullStart: 3,
     chargeTime: 1.0,
@@ -913,8 +913,8 @@ export const JET_STYLES: readonly JetStyle[] = [
   },
   {
     id: "mb4",
-    trait: "Goes everywhere · strong hull and two cases of missiles",
-    ability: "Extra missile · road and rock alike",
+    trait: "Goes everywhere · steady on rock, snow and wet tar",
+    ability: "Steady everywhere · road and rock alike",
     speedMul: 1.04,
     hullStart: 4,
     chargeTime: 1.0,
@@ -935,8 +935,8 @@ export const JET_STYLES: readonly JetStyle[] = [
   },
   {
     id: "mb5",
-    trait: "Heavy iron · hardest punch, does not fall easily",
-    ability: "Heaviest guns · toughest frame",
+    trait: "Heavy iron · pushes everybody aside",
+    ability: "Hard to push · wins every shoving match",
     speedMul: 0.94,
     hullStart: 5,
     chargeTime: 1.0,
@@ -958,7 +958,7 @@ export const JET_STYLES: readonly JetStyle[] = [
   {
     id: "mb6",
     trait: "Silent and brutal · full power from the first metre",
-    ability: "Instant power · fast charge",
+    ability: "Instant power · fastest of all with nitro",
     speedMul: 1.2,
     hullStart: 3,
     chargeTime: 0.8,

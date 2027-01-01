@@ -174,6 +174,12 @@ const ART: Record<string, ReactNode> = {
   jump: <path d="M12 14V3m0 0L7 8m5-5 5 5M3 20c2.2-2.4 4.200-2.400 6 0s3.800 2.400 6 0 4-2.400 6 0" />,
   brake: <path d="M5 5l7 7 7-7M5 11.500l7 7 7-7" />,
   flares: <path d="M12 2.500v6M9 11.500 5 20M15 11.500 19 20M7.800 9.500 3 13.500M16.200 9.500 21 13.500M12 12.500v8.500" />,
+  focus: (
+    <>
+      <circle cx="12" cy="13" r="8" />
+      <path d="M12 8.500V13l3 2M9.500 2.500h5" />
+    </>
+  ),
   next: <path d="M4 12h15m0 0-5.500-5.500M19 12l-5.500 5.500" />,
 };
 
@@ -191,7 +197,7 @@ const turn = (v: number): CSSProperties => ({ "--v": Math.min(1, Math.max(0, v))
 export function TouchPad({ hud, actions, kind = "jet" }: { hud: HudState; actions: GameActions; kind?: CraftKind }): ReactNode {
   const [latched, setLatched] = useState(false);
   const since = useRef(0);
-  const { rack, pad, battle } = hud;
+  const { rack, pad, battle, race } = hud;
   if (!rack || !pad) return null;
   // Without a jet there is nothing to steer, only somebody to watch.
   if (battle && !battle.alive) {
@@ -225,6 +231,42 @@ export function TouchPad({ hud, actions, kind = "jet" }: { hud: HudState; action
     else if (performance.now() - since.current < 280) setLatched(true);
     else actions.throttle(0);
   };
+  // On a motorbike nobody shoots: one thumb steers, the other brakes and burns. The gas is always open.
+  if (race) {
+    if (race.stage === "over") return null;
+    return (
+      <div className="pad">
+        <Stick onSteer={actions.steer} kind={kind} />
+        <div className="pad-right is-race" role="group" aria-label="Speed">
+          <button type="button" className={`pad-btn pad-race-focus ${race.focused ? "is-on" : ""} ${race.focus >= 0.12 ? "is-ready" : ""}`} style={turn(race.focus)} aria-label="Focus: slow motion" aria-pressed={race.focused} {...tap(() => {
+            buzz(14);
+            actions.raceFocus();
+          })}>
+            <Art name="focus" />
+            <span>Focus</span>
+          </button>
+          <button type="button" className={`pad-btn pad-race-jump ${race.jump ? "is-ready" : ""}`} aria-label="Jump" {...tap(() => {
+            buzz(16);
+            actions.jump();
+          })}>
+            <Art name="jump" />
+            <span>Jump</span>
+          </button>
+          <button type="button" className="pad-btn pad-race-brake is-ready" aria-label="Hold to brake" {...hold((on) => {
+            setLatched(false);
+            actions.throttle(on ? -1 : 0);
+          })}>
+            <Art name="brake" />
+            <span>Brake</span>
+          </button>
+          <button type="button" className={`pad-btn pad-race-nitro ${latched || race.burning ? "is-on" : ""} ${race.nitro > 0.15 ? "is-ready" : ""}`} style={turn(race.nitro)} aria-label="Nitro: hold it, or tap to keep it on" aria-pressed={latched} {...hold(nitro)}>
+            <Art name="nitro" />
+            <span>Nitro</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={`pad ${hud.pit ? "is-pit" : ""}`}>
       <Stick onSteer={actions.steer} kind={kind} />
@@ -282,7 +324,7 @@ export function TouchPad({ hud, actions, kind = "jet" }: { hud: HudState; action
           type="button"
           className={`pad-btn pad-missile ${load >= 1 || rack.watching ? "is-ready" : ""} ${pad.locked ? "is-locked" : ""}`}
           style={{ ...turn(rack.watching ? 1 : load), "--c": missile.color } as CSSProperties}
-          aria-label={rack.watching ? `Back to the ${kind === "ski" ? "jet ski" : kind === "bike" ? "motorbike" : kind}` : `Fire the ${missile.name} missile`}
+          aria-label={rack.watching ? `Back to the ${kind === "ski" ? "jet ski" : kind}` : `Fire the ${missile.name} missile`}
           {...tap(() => {
             buzz(22);
             actions.fireMissile();

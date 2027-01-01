@@ -1,5 +1,6 @@
 import type { RackState } from "./rack";
 import type { BattleHud } from "../battle/board";
+import type { RaceHud } from "../race/career";
 export type PlanPerk = "ironhull" | "hotguns" | "fastcap" | "deepracks" | "scavenger" | "uplink";
 
 export const PLAN_PERKS: ReadonlyArray<{ id: PlanPerk; name: string; desc: string }> = [
@@ -92,6 +93,8 @@ export interface HudState {
   pad?: { autoFly: boolean; autoShot: boolean; nitro: number; burning: boolean; locked: boolean; /** On the water only: whether it can jump now. */ jump?: boolean };
   /** Team Battle; only there while one is flown. */
   battle?: BattleHud;
+  /** A race; only there while one is ridden. */
+  race?: RaceHud;
   /** What the cockpit panels show; only there while sitting in the cockpit. */
   pit?: PitState;
 }

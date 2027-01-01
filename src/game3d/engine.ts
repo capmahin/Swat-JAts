@@ -42,9 +42,11 @@ import { Battle, ME } from "./battle";
 import { Land, RINGS } from "../battle/place";
 import { SHOP, type Item } from "../battle/rules";
 import type { Settings } from "../battle/room";
+import type { Race as RacePlan, Skill } from "../race/career";
 import { circle } from "../battle/wings";
-import type { Car } from "./streets";
-import { BIKE_SCALE, cycleEye, disposeCycles } from "./cycle";
+import { ASSIST, Race } from "./race";
+import { LANES } from "./roads";
+import { BIKE_SCALE, cycleEye, disposeCycles, stand } from "./cycle";
 import { ACT_WEATHER, groundHeight, LOOKS, World } from "./world";
 
 // A low sun mirrored in a flat wing is hundreds of times brighter than the paint and would hide the whole jet.
@@ -71,8 +73,8 @@ const MISSILE_INTERVAL = [0, 2.7, 2.15, 1.75, 1.4, 1.1, 0.9, 0.72];
 const CD = { scatter: 1.45, nova: 6.5, barrage: 5, thunder: 11.5 };
 const CRUISE = 150;
 const CEILING = 1250;
-/** Seconds of nitro in a full tank, and seconds to fill it again. */
-const NITRO = { burn: 4.5, fill: 6 };
+/** Seconds of nitro in a full tank, and seconds to fill it again. In a race it takes longer: bold riding fills it faster. */
+const NITRO = { burn: 4.5, fill: 6, race: 15 };
 /** How long the missile camera stays on the blast. */
 const BLAST_VIEW = 1.7;
 const LOCK_RANGE = 1300;
@@ -85,10 +87,6 @@ const GIMBAL = 0.5;
 const TURRET = 1.15;
 /** Weather each act of a boat run opens with. It starts in the sunset. */
 const BOAT_WEATHER = [8, 8, 6, 4, 8];
-/** Riders start in the rain, where the street mirrors every lamp. */
-const BIKE_WEATHER = [2, 2, 3, 4, 1];
-/** What waits for riders: only what lives on land or in the air. */
-const LAND_BOSSES: readonly MonsterKind[] = ["grimhowl", "nightfang", "rotjaw"];
 /** Sectors that hide one of the six jammer buoys. */
 const JAMMER_SECTORS = [2, 3, 5, 6, 8, 9];
 const ROMAN = ["0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
@@ -132,8 +130,6 @@ interface Foe {
   /** Behind a mountain or too far away, in Team Battle: the pilot does not know where it is. */
   hidden?: boolean;
   kind: ChoirType | MonsterKind | "cantor" | "hunter";
-  /** Hunters are drawn and driven by the traffic. */
-  car?: Car;
   boss: boolean;
   root: THREE.Object3D;
   craft: Craft | null;
@@ -375,12 +371,10 @@ const DRONE_SIZE = 0.72;
 const HOME = [2250, 7000, 1.57] as const;
 /** How far the menu flight goes before the picture fades and starts over. */
 const LAP = 1300;
-/** Riders: along road 2, through its city. Where the menu ride begins, and where a run does. */
-/** Beasts of the ridges are as high as towers. The ones that come down into a street are smaller. */
-const STREET_BEAST = 0.31;
-/** Far out on the bridges the ride closes to a circuit: past the first number it goes on from the second. */
-const CIRCUIT = { down: [10300, 16700], up: [17100, 10700] } as const;
-const STREET = { menu: 13620, play: 14960 } as const;
+/** Riders in the menu: where on road 2, in its city, the ride begins. */
+const STREET = 13620;
+/** How hard a rider has to hit something to fall, for the three settings. */
+const FALL = [30, 25, 20] as const;
 
 /** Shadow, midtone and highlight tint, saturation, exposure. Same order as LOOKS. */
 const GRADE: ReadonlyArray<readonly [string, string, string, number, number]> = [
@@ -402,7 +396,6 @@ const BIKE_SKIES = [2, 0, 4, 3, 1, 8] as const;
 /** The order weathers follow each other in flight: never two of a kind in a row. */
 const SKY_ORDER: readonly number[] = [1, 4, 2, 6, 5, 3, 7];
 const BOAT_ORDER: readonly number[] = [1, 4, 2, 6, 5, 8, 7];
-const BIKE_ORDER: readonly number[] = [2, 4, 8, 1, 3, 6, 5, 7];
 
 /** From the bike's own space to a box of one unit each way. */
 const HERO = new THREE.Matrix4().makeTranslation(0, 0.92, 0).scale(new THREE.Vector3(0.62, 1.12, 1.6)).invert();
@@ -461,8 +454,14 @@ export class Flight3D {
   /** Height the menu's camera has got used to. */
   private menuY = 0;
   private readonly surf: Surf;
-  /** Streets, traffic and hunters. Built when the first motorbike is picked. */
+  /** Streets, traffic and police. Built when the first motorbike is picked. */
   private tour: Tour | null = null;
+  /** The race, while one is ridden, and how fast time runs in it. */
+  private race: Race | null = null;
+  /** How long the riders of the next race have been getting ready: below 0 before that, from 100 on the pictures since. */
+  private drillT = -1;
+  private skill: Skill = 0;
+  private tempo = 1;
   /** Team Battle, while one is flown, the paint and jet to go back to, and the heights of its land once they are read. */
   private battle: Battle | null = null;
   private own: { jet: number; color: number } | null = null;
@@ -557,8 +556,6 @@ export class Flight3D {
   private arrive = 1;
   /** Brightness set by the look, and the menu's fade between two laps. */
   private exposure = 1;
-  /** The short dark moment in which a ride goes on along another stretch of road. */
-  private veil = 0;
   private menuT = 0;
   /** Land is still being built after a jump to another place, and how far the menu's picture has come out of the dark since. */
   private settling = false;
@@ -841,7 +838,7 @@ export class Flight3D {
   }
 
   private bossKind(level: number): MonsterKind {
-    return this.riding ? LAND_BOSSES[(level - 1) % LAND_BOSSES.length] : bossFor(level, this.afloat);
+    return bossFor(level, this.afloat);
   }
 
   /** How the player's craft handles on the water. */
@@ -854,7 +851,7 @@ export class Flight3D {
   }
 
   private goHome(sailing = false): void {
-    if (this.riding) return this.goStreet(sailing);
+    if (this.riding) return this.goStreet();
     this.leaveStreet();
     this.home.set(HOME[0], this.afloat ? 2 : 105, HOME[1]);
     this.pos.copy(this.home);
@@ -889,15 +886,19 @@ export class Flight3D {
     this.final.uniforms.uHeroOn.value = 0;
   }
 
-  /** Puts the bike on its road, with a town round it. */
-  private goStreet(sailing: boolean): void {
+  /** Puts the bike on the road of the menu, with a town round it. */
+  private goStreet(): void {
     this.world.ride(true);
     this.hitTheRoad();
+    this.tour!.begin(this.vessel, 2, STREET, 1, -LANES[0], 12, 1);
+    this.onRoad();
+  }
+
+  /** Wherever the ride has put the bike: the picture, the camera and the land go there as well. */
+  private onRoad(): void {
     const tour = this.tour!;
     tour.group.visible = true;
     tour.nitro = this.vessel.knots.nitro;
-    if (sailing) tour.begin(this.vessel, STREET.play, -1, 6.2, this.vessel.knots.cruise * 0.6, false);
-    else tour.begin(this.vessel, STREET.menu, 1, -2.4, 12, true);
     this.home.copy(tour.bike.pos);
     this.pitch = this.roll = this.steerX = this.steerY = this.gunYaw = this.leap = this.hopT = this.hopRest = 0;
     this.speed = tour.bike.speed;
@@ -908,12 +909,10 @@ export class Flight3D {
     extras.scale.setScalar(1);
     this.camYaw = tour.bike.yaw;
     this.camReady = false;
-    if (sailing) this.world.stream(this.home.x, this.home.z, detail.phone ? 14 : 200);
-    else this.settle(this.home);
+    this.settle(this.home);
     this.world.town?.update(this.home.x, this.home.z, this.settling ? 2 : 99);
     (this.final.uniforms.uSmear.value as V3).set(0.5, 2.5, 0.075);
     this.orient();
-    for (const p of this.dronePos) p.copy(this.pos);
   }
 
   /**
@@ -938,17 +937,13 @@ export class Flight3D {
     this.tour = new Tour({
       world: this.world, fx: this.fx, sfx: this.sfx, rays: this.rays,
       boom: (at, size, color, drift) => this.boom(at, size, color, drift),
-      hurt: () => this.hitPlayer(),
+      hurt: (hard) => this.tumble(hard),
       shake: (k) => (this.shake = Math.max(this.shake, k)),
-      score: (n) => this.addScore(n),
-      xp: (n) => this.gainXp(n),
-      fuel: () => (this.nitro = 1),
+      style: (what, much) => this.race?.cheer(what, much),
       float: (text, color, size, at) => this.float(text, color, size, at ?? null),
       sound: (name, at, pitch) => this.sound(name, at, pitch),
-      ram: (c, hard) => {
-        const f = this.foes.find((x) => x.car === c);
-        if (f && hard > 3) this.damage(f, hard * 0.35, f.pos);
-      },
+      ram: (c, hard) => this.race?.ram(c, hard),
+      rub: (what, nx, _nz, hard) => this.race?.rub(what, nx, hard),
       cut: () => (this.camReady = false),
     });
     this.scene.add(this.tour.group);
@@ -1206,7 +1201,7 @@ export class Flight3D {
   /** Brings in the next weather, by itself after a while or because the player asked for it. */
   public nextWeather(): void {
     if (this.phase !== "playing" || this.battle) return;
-    const order = this.riding ? BIKE_ORDER : this.afloat ? BOAT_ORDER : SKY_ORDER;
+    const order = this.afloat ? BOAT_ORDER : SKY_ORDER;
     this.look(order[(order.indexOf(this.weather) + 1) % order.length], false);
     this.float(LOOKS[this.weather].name, "#a6f7c1", 18);
     this.sfx.play("static");
@@ -1344,7 +1339,7 @@ export class Flight3D {
     };
     // On the window, so steering goes on while the cursor crosses the HUD.
     window.addEventListener("pointermove", (e) => {
-      if (e.pointerType !== "mouse" || this.phase !== "playing") return;
+      if (e.pointerType !== "mouse" || this.phase !== "playing" || this.race) return;
       const px = m.x;
       const py = m.y;
       place(e);
@@ -1356,6 +1351,8 @@ export class Flight3D {
     this.input.addEventListener("mousedown", (e) => {
       if (this.phase !== "playing") return;
       e.preventDefault();
+      // In a race hands stay on the bars.
+      if (this.race) return;
       place(e);
       if (this.battle && !this.alive) return this.battle.free ? this.battle.next() : undefined;
       if (e.button === 0) {
@@ -1376,6 +1373,7 @@ export class Flight3D {
     this.input.addEventListener("wheel", (e) => {
       if (this.phase !== "playing") return;
       e.preventDefault();
+      if (this.race) return;
       const now = performance.now();
       if (now - m.wheelAt > 300) m.wheel = 0;
       m.wheel += e.deltaY * (e.deltaMode === 0 ? 1 : 40);
@@ -1445,7 +1443,7 @@ export class Flight3D {
 
   public toggleNight(): void {
     if (this.phase !== "playing") return;
-    if (this.camMode !== 3) return this.float(this.riding ? "NIGHT VISION WORKS THROUGH THE HELMET" : this.afloat ? "NIGHT VISION WORKS AT THE HELM" : "NIGHT VISION WORKS IN THE COCKPIT", "#ffd76a", 14);
+    if (this.camMode !== 3) return this.float(this.afloat ? "NIGHT VISION WORKS AT THE HELM" : "NIGHT VISION WORKS IN THE COCKPIT", "#ffd76a", 14);
     this.nightOn = !this.nightOn;
     this.sfx.play("ui");
     this.hud(true);
@@ -1506,7 +1504,8 @@ export class Flight3D {
     if ((e.code === "Enter" || e.code === "Space") && this.phase !== "playing" && document.activeElement instanceof HTMLButtonElement) return;
     if (e.code === "Enter" || e.code === "KeyR") {
       if (this.phase === "gameover" && this.callbacks.onRetry) return this.callbacks.onRetry();
-      if (this.phase === "gameover" || (this.phase === "menu" && e.code === "Enter") || (this.phase === "paused" && e.code === "KeyR" && !this.battle)) return this.start();
+      if (this.phase === "gameover" || (this.phase === "menu" && e.code === "Enter") || (this.phase === "paused" && e.code === "KeyR" && !this.battle && !this.race)) return this.start();
+      if (this.phase === "paused" && e.code === "KeyR" && this.race) return this.callbacks.onRace?.(true);
       if (this.phase === "paused") return this.resume();
     }
     if (e.code === "KeyP" || e.code === "Escape") {
@@ -1516,6 +1515,7 @@ export class Flight3D {
     }
     if (this.phase !== "playing") return;
     if (this.battle && this.battleKey(this.battle, e)) return;
+    if (this.race && this.raceKey(this.race, e)) return;
     this.keys.add(e.code);
     if (STEER_KEYS.includes(e.code) && !this.low) this.dropMouse();
     const slot = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
@@ -1549,6 +1549,8 @@ export class Flight3D {
   /* ---------------------------- Public controls --------------------------- */
 
   public start(): void {
+    // On a bike there is no mission to fly: the races are in the menu.
+    if (this.riding) return this.callbacks.onRace?.(false);
     if (this.next >= 0) {
       this.worn.add(`${this.jet}:${this.next}`);
       this.setShip(this.jet, this.next);
@@ -1616,6 +1618,7 @@ export class Flight3D {
   public toMenu(): void {
     this.saveBest();
     this.endBattle();
+    this.endRace();
     this.clearField();
     this.alive = false;
     this.wings = 0;
@@ -2151,7 +2154,6 @@ export class Flight3D {
     this.hasFired = true;
     const dmg = spec.dmg * this.style.missileDmgMul * this.power;
     const dir = this.aim(new V3());
-    this.tour?.muzzle(this.pos);
     const first = this.lock ?? (this.buoyAhead(dir) ? null : this.seek(this.pos, dir));
     const from = this.missiles.length;
     if (spec.id === "swarm") {
@@ -2183,7 +2185,6 @@ export class Flight3D {
     if (!this.ready("nova")) return;
     this.novaT = 1;
     const R = 420 * this.style.novaRadiusMul;
-    if (this.riding) this.tour!.blast(this.pos.clone().addScaledVector(this.fwd, 4), 22, 60);
     for (const f of [...this.foes]) {
       if (f.pos.distanceTo(this.pos) < R + f.r) this.damage(f, (f.boss ? 26 : 14) * this.power, f.pos);
     }
@@ -2214,7 +2215,7 @@ export class Flight3D {
   }
 
   private ready(k: keyof typeof CD): boolean {
-    if (this.phase !== "playing" || this.battle || !this.alive || this.chase || this.cd[k] > 0) return false;
+    if (this.phase !== "playing" || this.battle || this.race || !this.alive || this.chase || this.cd[k] > 0) return false;
     this.cd[k] = CD[k];
     this.hasFired = true;
     return true;
@@ -2321,7 +2322,7 @@ export class Flight3D {
     this.target = Math.min(22, 5 + level * 2);
     this.spawnT = 0.5;
     // Every act opens with its own weather; after that they take turns.
-    if (instant || actForSector(level) !== actForSector(level - 1)) this.look((this.riding ? BIKE_WEATHER : this.afloat ? BOAT_WEATHER : ACT_WEATHER)[actForSector(level)], instant);
+    if (instant || actForSector(level) !== actForSector(level - 1)) this.look((this.afloat ? BOAT_WEATHER : ACT_WEATHER)[actForSector(level)], instant);
     if (this.low && instant) this.weatherT = 150;
     if (level !== 10) this.lair.order(this.bossKind(level));
     const beat = beatForSector(level);
@@ -2383,7 +2384,6 @@ export class Flight3D {
     const n = Math.random();
     const lv = this.level;
     const kind: ChoirType = lv >= 4 && n < 0.12 + lv * 0.01 ? "bastion" : lv >= 3 && n < 0.36 ? "widow" : lv >= 2 && n < 0.64 ? "lance" : "hornet";
-    if (this.riding && this.spawnHunter()) return;
     if (this.spawnBeast()) return;
     const s = CHOIR_SPECS[kind];
     const craft = this.hangar.choir(kind);
@@ -2402,57 +2402,10 @@ export class Flight3D {
     });
   }
 
-  /** The Choir's black cars. The more heat, the more of them. */
-  private spawnHunter(): boolean {
-    const tour = this.tour!;
-    const out = this.foes.filter((f) => f.car).length;
-    const most = Math.min(detail.phone ? 3 : 4, 1 + Math.ceil(tour.heat) + (this.level > 3 ? 1 : 0));
-    if (out >= most || (out > 0 && Math.random() > 0.4 + tour.heat * 0.09)) return false;
-    const car = tour.streets.hunter();
-    if (!car) return false;
-    const hp = 9 * (1 + (this.level - 1) * 0.2);
-    // Only a place in the world: the traffic draws the car itself.
-    const root = new THREE.Object3D();
-    this.foes.push({
-      kind: "hunter", car, boss: false, root, craft: null, lev: null, pos: car.at.clone().setY(car.at.y + 0.9), dir: new V3(0, 0, -1), speed: car.v, turn: 0, roll: 0, goal: new V3(), attack: true, modeT: 9, fireT: rand(2.5, 4), burst: 0,
-      hp, maxHp: hp, r: 2.7, score: 180, name: `HUNTER ${1 + Math.floor(Math.random() * 98)}`, model: "BLACK CAR", flash: 0, t: 0, pattern: 0,
-    });
-    return true;
-  }
-
-  /** A hunter shoots when it has the rider in front of it, and gives up when it has lost them for good. */
-  private updateHunter(f: Foe, dist: number): void {
-    const c = f.car!;
-    f.pos.copy(c.at).setY(c.at.y + 0.9);
-    f.root.position.copy(f.pos);
-    f.speed = Math.max(0.1, c.vel.length());
-    if (f.speed > 1) f.dir.copy(c.vel).divideScalar(f.speed);
-    if (f.hp < f.maxHp * 0.45 && Math.random() < 0.3) this.fx.add(PUFF.dust, c.at.x - Math.sin(c.yaw) * 1.6, c.at.y + 1.1, c.at.z - Math.cos(c.yaw) * 1.6, c.vel.x * 0.5, 1.6, c.vel.z * 0.5, 1.1, 0.8, "#1d1e22");
-    if (c.lost > 7) {
-      const i = this.foes.indexOf(f);
-      this.foes.splice(i, 1);
-      this.dropFoe(f);
-      this.kills += 1;
-      this.addScore(250);
-      this.tour!.shaken();
-      this.float("HUNTER LOST  +250", "#8dffa6", 18);
-      return;
-    }
-    const front = Math.cos(Math.atan2(-(this.pos.x - f.pos.x), -(this.pos.z - f.pos.z)) - c.yaw);
-    if (f.fireT > 0 || front < 0.75 || dist > 95 || dist < 7 || this.stage === "clear") return;
-    this.foeFire(f.pos, 120, 0.05);
-    this.tour!.muzzle(f.pos);
-    f.burst += 1;
-    if (f.burst >= 3) {
-      f.burst = 0;
-      f.fireT = rand(2.4, 4) * Math.max(0.6, 1 - this.level * 0.03);
-    } else f.fireT = 0.16;
-  }
-
   /** Some of the enemies are alive: bats in the air, serpents where there is deep water ahead. */
   private spawnBeast(): boolean {
     const n = Math.random();
-    const kind = this.riding ? (n < 0.4 && this.level >= 2 ? "bat" : null) : this.afloat ? (n < 0.3 ? "razorfin" : n < 0.5 ? "serpent" : n < 0.6 && this.level >= 2 ? "bat" : null) : n < 0.24 ? "serpent" : n < 0.46 && this.level >= 2 ? "bat" : null;
+    const kind = this.afloat ? (n < 0.3 ? "razorfin" : n < 0.5 ? "serpent" : n < 0.6 && this.level >= 2 ? "bat" : null) : n < 0.24 ? "serpent" : n < 0.46 && this.level >= 2 ? "bat" : null;
     if (!kind || (kind !== "razorfin" && !this.lair.has(kind)) || this.foes.filter((f) => f.lev).length >= 3) return false;
     const pos = new V3();
     let ok = false;
@@ -2494,12 +2447,11 @@ export class Flight3D {
       const spec = MONSTERS[kind];
       const lev = new Monster(kind, this.lair.get(kind), this.noise, this.world.shared);
       lev.mouth = 1;
-      const f: Foe = { ...base, kind, root: lev.root, craft: null, lev, speed: 60, turn: 1, r: spec.r * spec.size * (this.riding ? STREET_BEAST : 1), name: spec.name, model: spec.model };
-      if (this.riding) lev.root.scale.multiplyScalar(STREET_BEAST);
+      const f: Foe = { ...base, kind, root: lev.root, craft: null, lev, speed: 60, turn: 1, r: spec.r * spec.size, name: spec.name, model: spec.model };
       this.scene.add(lev.root);
       this.foes.push(f);
-      this.station(f, this.riding ? 210 : this.afloat ? 460 : 850);
-      pos.set(f.goal.x, spec.home === "sky" ? this.pos.y + (this.riding ? 160 : 420) : spec.home === "sea" ? -170 : f.goal.y, f.goal.z);
+      this.station(f, this.afloat ? 460 : 850);
+      pos.set(f.goal.x, spec.home === "sky" ? this.pos.y + 420 : spec.home === "sea" ? -170 : f.goal.y, f.goal.z);
       if (spec.home === "sky") lev.air = 1;
       else this.eruption(this.a.set(pos.x, Math.max(0, groundHeight(pos.x, pos.z)), pos.z), f.r);
     }
@@ -2526,12 +2478,6 @@ export class Flight3D {
   /** Picks the next place for a boss: open water, a mountain top, or a stretch of sky ahead of the player. */
   private station(f: Foe, far: number): void {
     const spec = f.lev!.spec;
-    if (this.riding) {
-      // Over the street ahead, where houses cannot hide it.
-      const at = this.tour!.ahead(far * rand(0.85, 1.15), rand(-16, 16));
-      f.goal.copy(at).setY(spec.home === "sky" ? at.y + rand(24, 40) : groundHeight(at.x, at.z));
-      return;
-    }
     const h = this.yaw + rand(-0.7, 0.7);
     f.goal.set(this.pos.x - Math.sin(h) * far, 0, this.pos.z - Math.cos(h) * far);
     if (spec.home === "sky") {
@@ -2556,14 +2502,13 @@ export class Flight3D {
   /** Height of a boss's chest when it stands, wades or rests at a point. */
   private stand(f: Foe, x: number, z: number): number {
     const { home } = f.lev!.spec;
-    const size = f.lev!.spec.size * (this.riding ? STREET_BEAST : 1);
+    const size = f.lev!.spec.size;
     const y = groundHeight(x, z);
     // In deep water they show from the waist up.
     return Math.max(46 * size, y + (home === "mountain" || f.kind === "titan" ? 126 : 62) * size) + (y < 0 ? this.world.seaHeight(x, z, this.time) * 0.85 + Math.sin(f.t * 0.8) * 3 : Math.sin(f.t * 0.8) * 1.5);
   }
 
   private dropFoe(f: Foe): void {
-    if (f.car) this.tour?.streets.remove(f.car);
     this.scene.remove(f.root);
     f.lev?.dispose();
     for (const fl of f.craft?.flames ?? []) (fl.material as THREE.Material).dispose();
@@ -2589,10 +2534,6 @@ export class Flight3D {
       const dist = to.length();
       if (f.lev && f.boss) {
         this.updateBeast(f, dt, dist);
-        continue;
-      }
-      if (f.car) {
-        this.updateHunter(f, dist);
         continue;
       }
       if (f.kind === "serpent") {
@@ -2795,7 +2736,7 @@ export class Flight3D {
         f.burst = 0;
         f.attack = !f.attack && f.t > 6 && Math.random() < 0.55 + rage * 0.3;
         f.modeT = f.attack ? 2.8 : rand(4, 6.5);
-        this.station(f, this.riding ? 150 : 640);
+        this.station(f, 640);
       }
       if (f.attack) f.goal.copy(this.pos).addScaledVector(this.vel, 0.5);
       this.c.subVectors(f.goal, f.pos);
@@ -2803,14 +2744,14 @@ export class Flight3D {
       f.dir.lerp(this.c.divideScalar(Math.max(1, far)), Math.min(1, dt * 2.2)).normalize();
       f.speed += ((dist > 1500 ? 420 : f.attack ? 250 + rage * 60 : clamp(far, 40, 170)) - f.speed) * Math.min(1, dt * 2);
       f.pos.addScaledVector(f.dir, f.speed * dt);
-      f.pos.y = Math.max(f.pos.y, Math.max(0, groundHeight(f.pos.x, f.pos.z)) + 70 * size * (this.riding && f.boss ? STREET_BEAST : 1));
+      f.pos.y = Math.max(f.pos.y, Math.max(0, groundHeight(f.pos.x, f.pos.z)) + 70 * size);
       f.roll += (clamp(Math.sin(f.t * 0.7) * 0.25, -0.3, 0.3) - f.roll) * Math.min(1, dt * 2);
       f.root.rotation.z = f.roll;
     } else if (home === "mountain") {
-      if (f.jump === undefined && (f.modeT <= 0 || dist > (this.riding ? 460 : 1900) || (this.riding && dist < 85))) {
+      if (f.jump === undefined && (f.modeT <= 0 || dist > 1900)) {
         f.modeT = rand(11, 16) - rage * 4;
-        this.station(f, this.riding ? 290 : 800);
-        if ((f.t > 4 || this.riding) && f.goal.distanceTo(f.pos) > (this.riding ? 50 : 140)) {
+        this.station(f, 800);
+        if (f.t > 4 && f.goal.distanceTo(f.pos) > 140) {
           f.from = f.pos.clone();
           f.jump = 0;
           this.sound("roar", f.pos, 1.1);
@@ -2821,7 +2762,7 @@ export class Flight3D {
         f.jump = Math.min(1, f.jump + dt / 2.3);
         const k = f.jump;
         const y1 = this.stand(f, f.goal.x, f.goal.z);
-        f.pos.set(f.from.x + (f.goal.x - f.from.x) * k, f.from.y + (y1 - f.from.y) * k + Math.sin(Math.PI * k) * (this.riding ? 26 : 120 + f.from.distanceTo(f.goal) * 0.22), f.from.z + (f.goal.z - f.from.z) * k);
+        f.pos.set(f.from.x + (f.goal.x - f.from.x) * k, f.from.y + (y1 - f.from.y) * k + Math.sin(Math.PI * k) * (120 + f.from.distanceTo(f.goal) * 0.22), f.from.z + (f.goal.z - f.from.z) * k);
         yaw = Math.atan2(f.goal.x - f.from.x, f.goal.z - f.from.z);
         if (k >= 1) {
           f.jump = undefined;
@@ -2946,7 +2887,7 @@ export class Flight3D {
     if (f.hp <= 0) return;
     f.hp -= dmg * (this.overdrive > 0 ? 1.5 : 1);
     f.flash = Math.min(1, f.flash + 0.25);
-    this.fx.add(PUFF.glow, at.x, at.y, at.z, 0, 0, 0, 0.12, 7 * this.grain(at), "#ffd9a0");
+    this.fx.add(PUFF.glow, at.x, at.y, at.z, 0, 0, 0, 0.12, 7, "#ffd9a0");
     for (let i = 0; i < 3; i += 1) this.fx.add(PUFF.spark, at.x, at.y, at.z, rand(-60, 60), rand(-60, 60), rand(-60, 60), 0.35, 0.5, "#ffd76a");
     if (f.hp <= 0) this.kill(f);
   }
@@ -2969,18 +2910,9 @@ export class Flight3D {
     }
     this.float(`+${gain}`, this.chain > 1 ? "#b8ff5c" : "#ffffff", f.boss ? 30 : 17, f.pos);
     this.dropFoe(f);
-    if (f.car) {
-      this.kills += 1;
-      this.tour!.shaken();
-      this.tour!.warm(0.5);
-      this.tour!.wreck(f.car);
-      this.gainXp(f.score / 10);
-      if (Math.random() < 0.4) this.addPickup(this.usefulPickup(), f.pos, false);
-      return;
-    }
     if (!f.boss) {
       this.kills += 1;
-      this.boom(f.pos, (f.kind === "bastion" ? 26 : 16) * this.grain(f.pos), "#ff6a3c", this.a.copy(f.dir).multiplyScalar(f.speed));
+      this.boom(f.pos, (f.kind === "bastion" ? 26 : 16), "#ff6a3c", this.a.copy(f.dir).multiplyScalar(f.speed));
       this.sound("explode", f.pos, 1);
       this.shake = Math.max(this.shake, clamp(1 - f.pos.distanceTo(this.pos) / 500, 0.1, 0.6));
       this.gainXp(f.score / 10);
@@ -3035,7 +2967,6 @@ export class Flight3D {
     }
     const mesh = new THREE.Mesh(this.pickupGeo, mat);
     mesh.position.copy(at);
-    if (this.riding) mesh.scale.setScalar(0.13);
     this.scene.add(mesh);
     this.pickups.push({ type, mesh, life: 22, homing });
   }
@@ -3051,12 +2982,12 @@ export class Flight3D {
       p.mesh.rotation.y += dt * 2.4;
       const to = this.a.subVectors(this.pos, p.mesh.position);
       const d = to.length();
-      const range = this.magnet > 0 ? 2500 : this.riding ? 160 : 420;
+      const range = this.magnet > 0 ? 2500 : 420;
       if (this.alive && (p.homing || d < range)) p.mesh.position.addScaledVector(to, Math.min(1, ((this.speed + 190) * dt) / Math.max(1, d)));
       if (p.life <= 0) {
         this.dropPickup(p);
         this.pickups.splice(i, 1);
-      } else if (this.alive && d < (this.riding ? 5 : 26)) {
+      } else if (this.alive && d < 26) {
         this.dropPickup(p);
         this.pickups.splice(i, 1);
         this.collect(p.type);
@@ -3106,14 +3037,6 @@ export class Flight3D {
   }
 
   private placeBuoy(b: Buoy): void {
-    if (this.riding) {
-      // Beside the road, where a rider passes it.
-      b.root.position.copy(this.tour!.ahead(rand(330, 560), 13.5 * (Math.random() < 0.5 ? 1 : -1)));
-      b.root.scale.setScalar(0.36);
-      // So near, the lamp would be a small sun.
-      b.lamp.scale.setScalar(0.34);
-      return;
-    }
     // Prefer open water, a little off the current course.
     for (let i = 0; i < 24; i += 1) {
       const w = this.yaw + rand(-0.5, 0.5);
@@ -3140,7 +3063,7 @@ export class Flight3D {
     if (i < 0) return;
     this.buoys.splice(i, 1);
     const at = b.root.position.clone().setY(b.root.position.y + 16);
-    this.boom(at, 24 * this.grain(at), b.relay ? "#ffb648" : "#ff5a7a");
+    this.boom(at, 24, b.relay ? "#ffb648" : "#ff5a7a");
     this.sound("explode", at, 0.8);
     this.dropBuoy(b);
     this.gainXp(15);
@@ -3300,12 +3223,12 @@ export class Flight3D {
   }
 
   private shoot(dir: V3, dmg: number, size: number, from: V3 = this.pos): void {
-    this.bullets.push({ p: from.clone().addScaledVector(dir, this.riding ? 1.5 : 11), v: dir.clone().multiplyScalar(950 + this.speed), life: 1.25, dmg, size });
+    this.bullets.push({ p: from.clone().addScaledVector(dir, 11), v: dir.clone().multiplyScalar(950 + this.speed), life: 1.25, dmg, size });
   }
 
   /** Shows the picked missile under both wings while it is ready to fire. */
   private hang(): void {
-    const on = this.craft.root.visible && this.rackT[this.rackPick] <= 0 && this.phase !== "gameover" && (this.alive || !this.riding);
+    const on = this.craft.root.visible && this.rackT[this.rackPick] <= 0 && this.phase !== "gameover" && !this.riding;
     this.loaded.count = on ? 2 : 0;
     if (!on) return;
     this.craft.root.updateMatrixWorld();
@@ -3356,11 +3279,11 @@ export class Flight3D {
   private launchBig(dir: V3, target: Foe | null, dmg: number, splash: number, kind?: MissileId): void {
     // From the deck it climbs away from the waves first.
     if (this.low) dir.setY(Math.max(dir.y, 0.16)).normalize();
-    const p = this.pos.clone().addScaledVector(dir, this.riding ? 3 : 9).add(this.a.set(0, this.low ? 1.5 : -2, 0));
+    const p = this.pos.clone().addScaledVector(dir, 9).add(this.a.set(0, this.low ? 1.5 : -2, 0));
     // With nothing to chase it flies straight ahead and goes off.
     this.missiles.push({ p, v: dir.clone().multiplyScalar(this.speed + 220), life: target ? 5 : 2.2, dmg, splash, target, smoke: 0, heavy: true, kind, ...this.colours() });
     this.shake = Math.max(this.shake, 0.8);
-    this.fx.add(PUFF.glow, this.pos.x, this.pos.y, this.pos.z, this.vel.x, this.vel.y, this.vel.z, 0.22, this.riding ? 5 : 16, "#ff7a3a");
+    this.fx.add(PUFF.glow, this.pos.x, this.pos.y, this.pos.z, this.vel.x, this.vel.y, this.vel.z, 0.22, 16, "#ff7a3a");
     this.sfx.play("barrage", 0.7);
   }
 
@@ -3418,7 +3341,7 @@ export class Flight3D {
         const at = dir.clone().multiplyScalar(this.aimDist).add(this.pos);
         const dmg = (0.95 + this.weapon * 0.2) * s.cannonDmgMul * this.power;
         for (const side of this.weapon >= 4 ? [-5.2, -2.6, 2.6, 5.2] : [-2.6, 2.6]) {
-          if (this.craft.boat) this.craft.boat.gun.localToWorld(this.b.set(Math.sign(side) * 0.3, Math.abs(side) > 3 ? 0.3 : 0.04, this.riding ? -1 : 4));
+          if (this.craft.boat) this.craft.boat.gun.localToWorld(this.b.set(Math.sign(side) * 0.3, Math.abs(side) > 3 ? 0.3 : 0.04, 4));
           else this.b.set(side, -0.4, 0).applyQuaternion(this.craft.root.quaternion).add(this.pos);
           // Each barrel points at the same spot, so both streams meet on the target.
           this.shoot(dir.subVectors(at, this.b).normalize(), this.weapon >= 4 ? dmg * 0.62 : dmg, 0.42, this.b);
@@ -3426,8 +3349,7 @@ export class Flight3D {
         this.shots += 1;
         if (this.craft.boat) {
           this.craft.boat.gun.localToWorld(this.b.set(0, 0.04, -3.6));
-          this.fx.add(PUFF.glow, this.b.x, this.b.y, this.b.z, this.vel.x, this.vel.y, this.vel.z, 0.05, this.riding ? 0.5 : 1.5, "#ffd9a0");
-          if (this.riding) this.tour!.muzzle(this.b);
+          this.fx.add(PUFF.glow, this.b.x, this.b.y, this.b.z, this.vel.x, this.vel.y, this.vel.z, 0.05, 1.5, "#ffd9a0");
         } else this.fx.add(PUFF.glow, this.pos.x + this.fwd.x * 10, this.pos.y + this.fwd.y * 10, this.pos.z + this.fwd.z * 10, this.vel.x * 2.2, this.vel.y * 2.2, this.vel.z * 2.2, 0.05, 1.6, "#7de8ff");
         this.sfx.play("shoot", rand(0.94, 1.06));
       }
@@ -3541,24 +3463,8 @@ export class Flight3D {
         this.sound("hit", f.pos, 1);
         break;
       }
-      if (this.riding && !gone) {
-        const car = this.tour!.streets.strike(s.p, dir, step);
-        const foe = car && this.foes.find((f) => f.car === car);
-        if (car) {
-          gone = true;
-          this.hits += 1;
-          const at = s.p.clone().addScaledVector(dir, Math.max(0, s.p.distanceTo(car.at) - 1.6));
-          if (foe) this.damage(foe, s.dmg, at);
-          else {
-            for (let j = 0; j < 3; j += 1) this.fx.add(PUFF.spark, at.x, at.y, at.z, rand(-9, 9), rand(0, 9), rand(-9, 9), 0.35, 0.07, "#ffd76a");
-            this.tour!.streets.hurt(car, s.dmg * 3);
-            this.tour!.streets.alarm(at, 60);
-          }
-          this.sound("hit", at, 1.2);
-        }
-      }
       for (const b of this.buoys) {
-        if (gone || !touches(this.c.copy(b.root.position).setY(b.root.position.y + this.hub), this.riding ? 6 : 17)) continue;
+        if (gone || !touches(this.c.copy(b.root.position).setY(b.root.position.y + this.hub), 17)) continue;
         gone = true;
         this.hits += 1;
         this.fx.add(PUFF.glow, s.p.x, s.p.y, s.p.z, 0, 0, 0, 0.12, 6, "#ffd9a0");
@@ -3566,13 +3472,7 @@ export class Flight3D {
         break;
       }
       s.p.addScaledVector(s.v, dt);
-      if (this.riding) {
-        if (!gone && (s.p.y < this.tour!.floor(s.p.x, s.p.z) || this.world.town?.inside(s.p))) {
-          gone = true;
-          this.fx.add(PUFF.dust, s.p.x, s.p.y + 0.3, s.p.z, 0, 2.5, 0, 0.8, 0.9, "#a39c90");
-          for (let j = 0; j < 3; j += 1) this.fx.add(PUFF.spark, s.p.x, s.p.y + 0.2, s.p.z, rand(-7, 7), rand(2, 9), rand(-7, 7), 0.4, 0.07, "#ffd76a");
-        }
-      } else if (!gone && (this.afloat ? s.p.y < 9 && s.life < 1.1 && s.p.y < this.world.seaHeight(s.p.x, s.p.z, this.time) : s.p.y < 1)) {
+      if (!gone && (this.afloat ? s.p.y < 9 && s.life < 1.1 && s.p.y < this.world.seaHeight(s.p.x, s.p.z, this.time) : s.p.y < 1)) {
         gone = true;
         for (let j = 0; j < 3; j += 1) this.fx.add(PUFF.spray, s.p.x, Math.max(0, s.p.y), s.p.z, rand(-3, 3), rand(9, 22), rand(-3, 3), rand(0.7, 1.2), rand(1.4, 2.8), "#ffffff");
       } else if (!gone && s.p.y < 720 && i % 3 === 0 && s.p.y < groundHeight(s.p.x, s.p.z)) {
@@ -3591,14 +3491,9 @@ export class Flight3D {
       s.p.addScaledVector(s.v, dt);
       s.life -= dt;
       const orb = s.size > 2;
-      if (this.alive && s.p.distanceToSquared(this.pos) < (orb ? 49 : 30) * (this.riding ? 0.16 : this.afloat ? this.vessel.girth ** 2 : 1)) {
+      if (this.alive && s.p.distanceToSquared(this.pos) < (orb ? 49 : 30) * (this.afloat ? this.vessel.girth ** 2 : 1)) {
         this.hitPlayer();
         s.life = 0;
-      }
-      // Houses give cover.
-      if (this.riding && s.life > 0 && (s.p.y < this.tour!.floor(s.p.x, s.p.z) - 0.2 || this.world.town?.inside(s.p))) {
-        s.life = 0;
-        for (let j = 0; j < 4; j += 1) this.fx.add(PUFF.spark, s.p.x, s.p.y + 0.3, s.p.z, rand(-8, 8), rand(1, 9), rand(-8, 8), 0.4, 0.07, "#ff9a4a");
       }
       if (s.life <= 0 || s.p.y < (this.afloat ? -5 : 0)) this.foeShots.splice(i, 1);
       else this.foeTracers.push(s.p, s.v, s.size, orb ? s.size : 7);
@@ -3622,7 +3517,7 @@ export class Flight3D {
         if (hit) r.p.copy(this.a);
       }
       const buoy = r.heavy ? this.buoys.find((b) => this.c.copy(b.root.position).setY(b.root.position.y + this.hub).distanceTo(r.p) < 26) : undefined;
-      if (hit || buoy || r.life <= 0 || r.p.y < (this.afloat ? -3 : 0) || r.p.y < groundHeight(r.p.x, r.p.z) || (this.riding && r.life < (r.heavy ? 4.7 : 4.3) && (r.p.y < this.tour!.floor(r.p.x, r.p.z) || this.world.town?.inside(r.p)))) {
+      if (hit || buoy || r.life <= 0 || r.p.y < (this.afloat ? -3 : 0) || r.p.y < groundHeight(r.p.x, r.p.z)) {
         this.missiles.splice(i, 1);
         const at = r.p.clone();
         if (this.chase?.m === r) {
@@ -3630,7 +3525,6 @@ export class Flight3D {
           this.chase.at.copy(at);
         }
         const reach = this.blast(r, at);
-        if (this.riding) this.tour!.blast(at, r.heavy ? reach * 0.16 : 5, r.heavy ? 70 : 22);
         for (const o of [...this.foes]) {
           if (o === f && hit) this.damage(o, r.heavy && !o.boss ? Math.max(r.dmg, o.hp) : r.dmg, at);
           else if (o.pos.distanceTo(at) < reach + o.r) this.damage(o, r.splash * this.power, o.pos);
@@ -3667,9 +3561,8 @@ export class Flight3D {
       const p = this.pops[i];
       if ((p.t -= dt) > 0) continue;
       this.pops.splice(i, 1);
-      const k = this.grain(p.at);
-      this.boom(p.at, 20 * k, "#a8ff6a");
-      this.fx.add(PUFF.glow, p.at.x, p.at.y, p.at.z, 0, 0, 0, 0.18, 32 * k, "#d8ff9a");
+      this.boom(p.at, 20, "#a8ff6a");
+      this.fx.add(PUFF.glow, p.at.x, p.at.y, p.at.z, 0, 0, 0, 0.18, 32, "#d8ff9a");
       this.sound("explode", p.at, 0.8);
       for (const o of [...this.foes]) if (o.pos.distanceTo(p.at) < 75 + o.r) this.damage(o, 12 * this.power, p.at);
     }
@@ -3696,10 +3589,9 @@ export class Flight3D {
   /** The explosion of one missile: what it looks like, and what its kind does. Returns how far it reaches. */
   private blast(r: Missile, at: V3): number {
     const fx = this.fx;
-    const k = this.grain(at);
-    const glow = (size: number, color: string, life = 0.35): void => fx.add(PUFF.glow, at.x, at.y, at.z, 0, 0, 0, life, size * k, color);
+    const glow = (size: number, color: string, life = 0.35): void => fx.add(PUFF.glow, at.x, at.y, at.z, 0, 0, 0, life, size, color);
     if (!r.heavy) {
-      this.boom(at, (r.kind ? 14 : 9) * k, "#ffb04a");
+      this.boom(at, r.kind ? 14 : 9, "#ffb04a");
       glow(r.kind ? 26 : 16, r.tint, 0.2);
       this.sound("explode", at, 1.4);
       return 60;
@@ -3707,11 +3599,11 @@ export class Flight3D {
     this.shake = Math.max(this.shake, clamp(1.3 - at.distanceTo(this.pos) / 900, 0.25, 1.1));
     this.sound("bigExplode", at, r.kind === "hunter" ? 1.2 : 1);
     if (r.kind === "cluster") {
-      this.boom(at, 26 * k, "#a8ff6a");
+      this.boom(at, 26, "#a8ff6a");
       glow(60, "#d8ff9a", 0.22);
-      for (let i = 0; i < 9; i += 1) this.pops.push({ at: at.clone().add(this.b.set(rand(-85, 85) * k, rand(-40, 55) * k, rand(-85, 85) * k)), t: 0.1 + i * 0.075 });
+      for (let i = 0; i < 9; i += 1) this.pops.push({ at: at.clone().add(this.b.set(rand(-85, 85), rand(-40, 55), rand(-85, 85))), t: 0.1 + i * 0.075 });
     } else if (r.kind === "shock") {
-      this.boom(at, 24 * k, "#9fd0ff");
+      this.boom(at, 24, "#9fd0ff");
       glow(95, "#8fc4ff", 0.4);
       this.world.flash = 0.8;
       this.sfx.play("thunder");
@@ -3720,18 +3612,18 @@ export class Flight3D {
         this.lightning(at, f.pos, 2.4, 0.6);
         this.damage(f, 26 * this.power, f.pos);
       }
-      for (let i = 0; i < 7; i += 1) this.lightning(at, this.b.copy(at).add(this.c.set(rand(-150, 150) * k, rand(-110, 150) * k, rand(-150, 150) * k)), 1.6 * k, rand(0.3, 0.7));
+      for (let i = 0; i < 7; i += 1) this.lightning(at, this.b.copy(at).add(this.c.set(rand(-150, 150), rand(-110, 150), rand(-150, 150))), 1.6, rand(0.3, 0.7));
     } else if (r.kind === "inferno") {
-      this.boom(at, 62 * k, "#ff7a1f");
+      this.boom(at, 62, "#ff7a1f");
       glow(150, "#ffb060", 0.4);
       this.shake = Math.max(this.shake, 1.2);
       for (let i = 0; i < 46; i += 1) {
         const w = (i / 46) * Math.PI * 2;
-        const v = rand(190, 330) * k;
-        fx.add(PUFF.fire, at.x, at.y, at.z, Math.cos(w) * v, rand(-30, 60), Math.sin(w) * v, rand(0.8, 1.5), rand(24, 44) * k, "#ff8a2a");
+        const v = rand(190, 330);
+        fx.add(PUFF.fire, at.x, at.y, at.z, Math.cos(w) * v, rand(-30, 60), Math.sin(w) * v, rand(0.8, 1.5), rand(24, 44), "#ff8a2a");
       }
     } else {
-      this.boom(at, 34 * k, "#ff5a2a");
+      this.boom(at, 34, "#ff5a2a");
       glow(75, r.tint, 0.25);
     }
     return RACK.find((x) => x.id === r.kind)?.reach ?? 95 * this.style.laserWidthMul;
@@ -3742,7 +3634,7 @@ export class Flight3D {
       if (this.battle.crash()) this.fx.explode(this.pos, 5, "#ffb060", this.vel);
       return;
     }
-    if (!this.alive || this.invuln > 0 || this.invincible || this.chase) return;
+    if (!this.alive || this.invuln > 0 || this.invincible || this.chase || this.race) return;
     this.hull -= 1;
     this.invuln = 1.7;
     this.hurt = 1;
@@ -3750,7 +3642,7 @@ export class Flight3D {
     this.chain = 1;
     this.chainCount = 0;
     this.sfx.play("hurt");
-    this.fx.explode(this.pos, this.riding ? 0.9 : 5, "#ffb060", this.vel);
+    this.fx.explode(this.pos, 5, "#ffb060", this.vel);
     if (this.hull === 1 && !this.lowWarned) {
       this.lowWarned = true;
       this.say("LANTERN — You're coming apart, Four. One more like that and I'm talking to an empty sky.", 5.5);
@@ -3759,14 +3651,8 @@ export class Flight3D {
     if (this.hull <= 0) {
       this.alive = false;
       this.deadT = 0;
-      if (this.riding) {
-        this.tour!.shatterBike(this.craft.root, this.craft.cycle!);
-        this.boom(this.pos, 3.4, "#ff8a4a", this.vel);
-        this.sfx.setEngine({ turns: 0, pull: 0, slide: 0 });
-      } else {
-        this.craft.root.visible = false;
-        this.boom(this.pos, 30, "#ff8a4a", this.vel);
-      }
+      this.craft.root.visible = false;
+      this.boom(this.pos, 30, "#ff8a4a", this.vel);
       this.sfx.play("bigExplode");
       this.sfx.setThrust(0);
     }
@@ -3800,6 +3686,7 @@ export class Flight3D {
     const { root, boat } = this.craft;
     root.quaternion.setFromEuler(this.e);
     root.position.copy(b.pos);
+    if (this.riding && this.tour) root.position.y += stand(this.vessel.id, b.pos, root.quaternion, this.tour.floor, b.air > 0);
     this.pos.copy(b.pos);
     this.pos.y += this.vessel.mid;
     const w = b.yaw + this.gunYaw;
@@ -3877,7 +3764,7 @@ export class Flight3D {
 
   /** Height of a buoy's middle. */
   private get hub(): number {
-    return this.riding ? 5 : 14;
+    return 14;
   }
 
   private spring(dt: number): void {
@@ -3947,67 +3834,202 @@ export class Flight3D {
   }
 
   /** One step of the ride: reins, engine, road, and all that drives and burns beside it. */
-  /** City, mountains, bridge, and round again: nobody has to ride kilometres of open water. */
-  private circuit(dt: number): void {
-    const { bike } = this.tour!;
-    const down = Math.cos(bike.yaw) > 0;
-    const [end, next] = down ? CIRCUIT.down : CIRCUIT.up;
-    const over = down ? bike.pos.z < end : bike.pos.z > end;
-    if (this.veil <= 0) {
-      if (!over || !this.alive || this.chase || this.foes.some((f) => f.boss)) return;
-      this.veil = 0.9;
-      return;
-    }
-    const was = this.veil;
-    // Dark until the land around the new place stands.
-    if (was >= 0.45 || !this.bare) this.veil -= dt;
-    if (was < 0.45 || this.veil >= 0.45 || !over || !this.alive) return;
-    const move = this.tour!.shift(next);
-    this.pos.copy(bike.pos);
-    this.yaw = this.camYaw = bike.yaw;
-    for (const f of this.foes) {
-      f.pos.add(move);
-      f.goal.add(move);
-      f.root.position.copy(f.pos);
-    }
-    for (const p of this.pickups) p.mesh.position.add(move);
-    for (const p of this.dronePos) p.add(move);
-    this.bullets = [];
-    this.foeShots = [];
-    this.missiles = [];
-    this.pops = [];
-    this.bolts = [];
-    this.fx.clear();
-    this.debris.clear();
-    this.vortices.clear();
-    this.settle(this.pos);
-    this.world.town?.update(this.pos.x, this.pos.z, this.settling ? 2 : 99);
-  }
-
   private wheel(dt: number, free: boolean): void {
-    this.circuit(dt);
     const tour = this.tour!;
+    const race = this.race!;
     const { knots, push } = this.vessel;
     this.stepped = dt;
-    const gas = this.keys.has("KeyW") || this.keys.has("ArrowUp") || (this.stick?.y ?? 0) > 0.75;
-    const boost = !this.chase && (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.throttle > 0);
-    this.updateNitro(boost, dt);
-    const brake = this.keys.has("KeyX") || this.keys.has("KeyS") || this.keys.has("ArrowDown") || this.throttle < 0;
-    const want = this.burning ? knots.nitro : boost || gas ? knots.full : knots.cruise;
-    this.spring(dt);
-    tour.update(dt, { steer: this.steerX, want, push: (this.burning ? 1.7 : boost || gas ? 1.15 : 0.9) * push, brake, free, auto: this.autoFly && free && !this.chase, easy: !gas && !boost, burn: this.burn }, this.alive, knots.nitro);
+    const hold = race.stage === "count" || race.stage === "load";
+    const over = race.free;
+    const hand = this.keys.has("KeyW") || this.keys.has("ArrowUp");
+    const boost = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.throttle > 0;
+    // With thumbs on the glass the gas is always open.
+    const gas = hand || boost || this.pad || this.pointer !== null;
+    race.gas(hand || boost);
+    this.updateNitro(boost && race.riding, dt);
+    const brake = !over && !hold && (this.keys.has("KeyX") || this.keys.has("KeyS") || this.keys.has("ArrowDown") || this.throttle < 0);
+    const want = (over ? knots.cruise * 0.7 : this.burning ? knots.nitro : gas ? knots.full : hold ? 0 : knots.cruise * 0.6) * race.draft;
+    if (!hold && !over) this.spring(dt);
+    const assist = over ? 1 : Math.max(ASSIST[this.skill], detail.phone ? 0.85 : 0);
+    tour.update(dt, { steer: over ? 0 : this.steerX, want, push: (this.burning ? 1.7 : gas ? 1.2 : 0.7) * push, brake, free: over || free, auto: over, easy: false, burn: this.burn, hold, assist }, true, knots.nitro);
     this.gLoad += (1 + Math.abs(tour.bike.roll) * 1.2 - this.gLoad) * Math.min(1, dt * 6);
     this.load = 0;
+    // That step may have ended against a wall.
     if (!this.alive) return;
     this.sfx.setThrust(clamp(tour.bike.speed / 130, 0.1, 0.8), this.burn * 0.7);
-    this.turnGun(dt);
     this.board();
-    GAUGES.set(clamp(this.speed / knots.nitro, 0, 1) * 0.96, this.nitro, this.charge, this.hull / this.maxHull);
-    if (this.hull === 1 && Math.random() < dt * 24) this.fx.add(PUFF.dust, this.pos.x, this.pos.y - 0.2, this.pos.z, this.vel.x * 0.5, 1.6, this.vel.z * 0.5, 1.1, 0.6, "#1f2126");
+    GAUGES.set(clamp(this.speed / knots.nitro, 0, 1) * 0.96, this.nitro, race.focus, 1);
     this.flames(this.craft, 0.1 + this.burn * 2);
     for (const f of this.craft.flames) f.visible = this.burn > 0.03;
     if (this.burn > 0.05) this.nitroFire(dt);
-    this.craft.root.visible = this.alive && (this.invuln <= 0 || this.hurt <= 0 || Math.sin(this.time * 38) > -0.4);
+    this.craft.root.visible = tour.ghost <= 0 || Math.sin(this.time * 38) > -0.4;
+  }
+
+  /* ---------------------------------- Races --------------------------------- */
+
+  /** Off to the grid. The lights begin as soon as the street there stands. */
+  public startRace(plan: RacePlan, skill: Skill): void {
+    if (!this.riding || (this.phase !== "menu" && !this.race)) return;
+    if (this.next >= 0) {
+      this.worn.add(`${this.jet}:${this.next}`);
+      this.setShip(this.jet, this.next);
+    }
+    this.half = false;
+    if (detail.phone) this.resize();
+    if (this.phase === "menu" && this.poster.stale) this.wallpaper();
+    this.sfx.unlock();
+    this.calmInput();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    this.endRace();
+    this.clearField();
+    this.skill = skill;
+    this.hull = this.maxHull = 3;
+    this.score = this.chainCount = this.totalKills = this.bossKills = this.xp = this.shots = this.hits = this.runTime = 0;
+    this.wings = 0;
+    this.drones.show(0);
+    this.overdrive = this.ghost = this.magnet = this.charge = this.hurt = this.gold = this.invuln = this.burn = this.deadT = 0;
+    this.burning = this.wantedBoost = this.autoFly = this.autoShot = this.nightOn = this.charged = false;
+    this.nitro = 0.6;
+    this.gLoad = this.tempo = 1;
+    this.alive = this.banked = true;
+    this.comms = "";
+    this.world.ride(true);
+    this.hitTheRoad();
+    const tour = this.tour!;
+    this.race = new Race({
+      scene: this.scene, hangar: this.hangar, tour, fx: this.fx, sfx: this.sfx,
+      banner: (title, sub, color, life) => (this.banner = { title, sub, color, life, t: 0 }),
+      float: (text, color, size, at) => this.float(text, color, size, at ?? null),
+      sound: (name, at, pitch) => this.sound(name, at, pitch),
+      shake: (k) => (this.shake = Math.max(this.shake, k)),
+      fuel: (n) => (this.nitro = clamp(this.nitro + n, 0, 1)),
+      kick: (speed) => tour.bike.vel.set(-Math.sin(tour.bike.yaw) * speed, 0, -Math.cos(tour.bike.yaw) * speed),
+    }, plan, skill, this.vessel);
+    this.drillT = -1;
+    this.look(plan.sky, true);
+    this.weatherT = 1e9;
+    this.craft.root.visible = true;
+    this.onRoad();
+    this.setPhase("playing");
+    this.sfx.play("start");
+    this.sfx.startAmbience();
+    this.sfx.duckAmbience(false);
+    this.hud(true);
+  }
+
+  private endRace(): void {
+    if (!this.race) return;
+    this.race.dispose();
+    this.race = null;
+    this.tempo = 1;
+  }
+
+  /** Keys that mean something else in a race, or nothing at all. True when that is all they do. */
+  private raceKey(r: Race, e: KeyboardEvent): boolean {
+    if (e.code === "KeyR") this.rescue();
+    if (e.code === "Space" || e.code === "KeyF") r.toggleFocus();
+    return !(STEER_KEYS.includes(e.code) || ["ShiftLeft", "ShiftRight", "KeyX", "KeyC", "KeyZ", "KeyE"].includes(e.code));
+  }
+
+  /** Slow motion, from the button on a phone. */
+  public raceFocus(): void {
+    this.race?.toggleFocus();
+    this.hud(true);
+  }
+
+  /** Back on the road, for those who have lost it. */
+  public rescue(): void {
+    const r = this.race;
+    if (!r?.riding || !this.alive || this.phase !== "playing" || this.tour!.ghost > 0.9) return;
+    r.away = r.lost = 0;
+    this.tour!.upright(16);
+  }
+
+  /** The rider has hit something. A light knock costs time, a hard one throws them off. */
+  private tumble(hard: number): void {
+    const r = this.race;
+    if (!r?.riding || !this.alive || this.invincible || this.tour!.ghost > 0) return;
+    if (hard > 6) this.hurt = Math.max(this.hurt, clamp(hard / 50, 0.15, 0.6));
+    if (hard < FALL[this.skill]) return;
+    this.alive = false;
+    this.deadT = 0;
+    this.hurt = 0.8;
+    this.shake = 1;
+    this.burning = this.wantedBoost = false;
+    this.craft.root.visible = true;
+    this.tour!.shatterBike(this.craft.root, this.craft.cycle!);
+    this.boom(this.pos, 1.5, "#ff8a4a", this.vel);
+    this.sfx.play("hurt");
+    this.sfx.setEngine({ turns: 0, pull: 0, slide: 0 });
+    this.sfx.setThrust(0);
+    r.fall();
+  }
+
+  /**
+   * While it is still dark every rider is drawn once, unseen: a bike of a kind that has not been seen yet brings shaders
+   * of its own, and the picture would stop for them in the middle of the countdown. True when there is nothing left to do.
+   */
+  private drill(r: Race, dt: number): boolean {
+    const gl = this.renderer;
+    const roots = r.rivals.map((q) => q.craft.root);
+    if (this.drillT < 0) {
+      this.drillT = 0;
+      gl.setRenderTarget(this.composer.renderTarget1);
+      for (const o of roots) gl.compile(o, this.camera, this.scene);
+      gl.setRenderTarget(null);
+      return false;
+    }
+    // The chip needs a few pictures more to digest it.
+    if (this.drillT >= 100) return (this.drillT += 1) > 120;
+    this.drillT += dt;
+    const all = (gl.info.programs ?? []) as unknown as Array<{ isReady(): boolean }>;
+    if (this.drillT < 5 && all.some((p) => !p.isReady())) return false;
+    const hidden: THREE.Object3D[] = [];
+    const culled: THREE.Object3D[] = [];
+    for (const root of roots) {
+      if (!root.visible) hidden.push(root);
+      root.visible = true;
+      root.traverse((o) => {
+        if (!o.frustumCulled) return;
+        o.frustumCulled = false;
+        culled.push(o);
+      });
+    }
+    this.rehearse();
+    for (const o of hidden) o.visible = false;
+    for (const o of culled) o.frustumCulled = true;
+    this.drillT = 100;
+    return false;
+  }
+
+  private raceStep(r: Race, dt: number): void {
+    const tour = this.tour!;
+    this.runTime += dt;
+    this.hurt = Math.max(0, this.hurt - dt * 1.5);
+    if (r.stage === "load") {
+      this.stepped = dt;
+      this.board();
+      if (!this.settling && this.drill(r, dt)) r.ready();
+      return;
+    }
+    if (this.alive) this.fly(dt);
+    else {
+      this.deadT += dt;
+      this.burn = 0;
+      tour.update(dt, { steer: 0, want: 0, push: 0, brake: false, free: true, auto: false, easy: false, burn: 0 }, false, this.vessel.knots.nitro);
+      if (this.deadT > 1.45) {
+        // Up again, and already rolling.
+        tour.mend();
+        this.alive = true;
+        tour.upright(this.vessel.knots.cruise * 0.55);
+        this.nitro = Math.max(this.nitro, 0.3);
+        this.stepped = dt;
+        this.board();
+      }
+    }
+    r.update(dt, this.alive);
+    if (r.away > 3.5 || r.lost > 6) this.rescue();
+    this.storm(dt);
   }
 
   /** Gets the reef hunter and the first sea boss ready while the player is still in the menu. */
@@ -4137,7 +4159,7 @@ export class Flight3D {
       iy = curve((nose.y - m.y) / reach);
     }
     // Any steering of your own takes over from the auto pilot for as long as it lasts.
-    if (this.autoFly && !this.chase && !this.pointer && !byMouse && !ix && !iy && !this.riding) [ix, iy] = this.pilot(dt);
+    if (this.autoFly && !this.chase && !this.pointer && !byMouse && !ix && !iy) [ix, iy] = this.pilot(dt);
     const aimed = this.autoShot && !this.chase && this.lock !== null && this.lockT >= LOCK_TIME && this.facing(this.lock.pos) > 0.96 && this.lock.pos.distanceTo(this.pos) < 1500;
     if (this.autoFire && !aimed) {
       this.autoFire = false;
@@ -4243,11 +4265,6 @@ export class Flight3D {
     return h > 0 ? { y: h, wet: false } : { y: this.world.seaHeight(x, z, this.time), wet: true };
   };
 
-  /** Blasts are made for the open sky. In a street they are drawn to the scale of the street, more so the nearer they are. */
-  private grain(at: V3): number {
-    return this.riding ? clamp(at.distanceTo(this.pos) / 420, 0.15, 0.55) : 1;
-  }
-
   /** An explosion with everything that belongs to it: fire, wreckage, rays of light, and water or dust thrown up from below. */
   private boom(at: V3, size: number, color: THREE.ColorRepresentation, drift?: V3): void {
     this.fx.explode(at, size, color, drift);
@@ -4284,7 +4301,7 @@ export class Flight3D {
       }
     }
     if (!held || this.nitro <= 0) this.burning = false;
-    this.nitro = clamp(this.nitro + (this.burning ? -dt / NITRO.burn : dt / NITRO.fill), 0, 1);
+    this.nitro = clamp(this.nitro + (this.burning ? -dt / NITRO.burn : dt / (this.race ? NITRO.race : NITRO.fill)), 0, 1);
     this.burn += ((this.burning ? 1 : 0) - this.burn) * Math.min(1, dt * (this.burning ? 9 : 5));
   }
 
@@ -4323,13 +4340,13 @@ export class Flight3D {
     for (let i = 0; i < this.wings; i += 1) {
       const at = this.dronePos[i];
       const [side, up, behind] = DRONE_SLOTS[this.pipMode][i];
-      this.a.set(side, up + Math.sin(this.time * 1.3 + i * 2) * 1.5, behind).multiplyScalar(this.riding ? 0.42 : 1).applyAxisAngle(this.b.set(0, 1, 0), this.yaw).add(this.pos);
+      this.a.set(side, up + Math.sin(this.time * 1.3 + i * 2) * 1.5, behind).applyAxisAngle(this.b.set(0, 1, 0), this.yaw).add(this.pos);
       // The camera's place behind the jet stays free, and so does the ground.
-      this.a.y = Math.max(this.a.y, Math.max(0, groundHeight(this.a.x, this.a.z)) + (this.riding ? 6 : this.afloat ? 15 : 9));
+      this.a.y = Math.max(this.a.y, Math.max(0, groundHeight(this.a.x, this.a.z)) + (this.afloat ? 15 : 9));
       at.addScaledVector(this.vel, dt).lerp(this.a, 1 - Math.exp(-dt * 3.4));
       this.e.set(this.low ? 0 : this.pitch * 0.8, this.yaw, this.roll * 0.9 + Math.sin(this.time * 0.9 + i * 2) * 0.06);
       const turn = this.droneQ[i].slerp(this.q.setFromEuler(this.e), 1 - Math.exp(-dt * 4));
-      this.drones.put(i, at, turn, DRONE_SIZE * (this.riding ? 0.4 : 1), tint, this.time);
+      this.drones.put(i, at, turn, DRONE_SIZE, tint, this.time);
       DRONE_TIPS.forEach((t, j) => this.vortices.trace(2 + i * 2 + j, this.c.copy(t).multiplyScalar(DRONE_SIZE).applyQuaternion(turn).add(at), this.time, Math.max(0.22, this.load), Math.max(3.5, this.speed / 38)));
       this.droneT[i] -= dt;
       if (this.droneT[i] > 0) continue;
@@ -4384,8 +4401,25 @@ export class Flight3D {
     if (this.stage === "clear" && this.stageT > 4.5) this.beginLevel(this.level + 1, false);
   }
 
+  /** Storm lightning far off. */
+  private storm(dt: number): void {
+    this.lightningT -= dt;
+    if (this.lightningT <= 0) {
+      const { bolts } = LOOKS[this.weather];
+      this.lightningT = bolts > 0 ? rand(2.5, 7) / bolts : 1e9;
+      if (bolts > 0) {
+        const w = this.yaw + rand(-0.9, 0.9);
+        const at = new V3(this.pos.x - Math.sin(w) * 2600, 0, this.pos.z - Math.cos(w) * 2600);
+        this.lightning(at.clone().setY(900), at, 5, 0.35);
+        this.world.flash = this.calm.matches ? 0.15 : 0.35 + 0.4 * bolts;
+        this.sfx.play("storm");
+      }
+    }
+  }
+
   private simulate(dt: number): void {
     if (this.battle) return this.battleStep(this.battle, dt);
+    if (this.race) return this.raceStep(this.race, dt);
     this.runTime += dt;
     this.invuln = Math.max(0, this.invuln - dt);
     this.hurt = Math.max(0, this.hurt - dt * 1.5);
@@ -4421,7 +4455,7 @@ export class Flight3D {
       if (b.root.userData.afloat) p.y = this.world.seaHeight(p.x, p.z, this.time) - 1;
       b.root.rotation.z = Math.sin(this.time * 1.1) * 0.06;
       b.lamp.visible = Math.sin(this.time * 6) > -0.3;
-      if (b.root.position.distanceTo(this.pos) > (this.riding ? 1100 : 3600)) this.placeBuoy(b);
+      if (b.root.position.distanceTo(this.pos) > 3600) this.placeBuoy(b);
     }
     if (this.commsT > 0 && (this.commsT -= dt) <= 0) this.comms = "";
     this.ambientT -= dt;
@@ -4430,19 +4464,7 @@ export class Flight3D {
       const lines = AMBIENT_LINES[actForSector(this.level)];
       this.say(lines[Math.floor(Math.random() * lines.length)], 6);
     }
-    // Storm lightning far off.
-    this.lightningT -= dt;
-    if (this.lightningT <= 0) {
-      const { bolts } = LOOKS[this.weather];
-      this.lightningT = bolts > 0 ? rand(2.5, 7) / bolts : 1e9;
-      if (bolts > 0) {
-        const w = this.yaw + rand(-0.9, 0.9);
-        const at = new V3(this.pos.x - Math.sin(w) * 2600, 0, this.pos.z - Math.cos(w) * 2600);
-        this.lightning(at.clone().setY(900), at, 5, 0.35);
-        this.world.flash = this.calm.matches ? 0.15 : 0.35 + 0.4 * bolts;
-        this.sfx.play("storm");
-      }
-    }
+    this.storm(dt);
     if ((this.weatherT -= dt) <= 0) this.nextWeather();
     if (this.flybyT > 0) this.flybyT -= dt;
     else {
@@ -4473,7 +4495,8 @@ export class Flight3D {
   private step(dt: number): void {
     // With friends nobody can stop the time.
     if (this.phase === "playing" || (this.phase === "paused" && this.battle?.online)) {
-      const slow = dt * this.pace;
+      this.tempo += ((this.race?.pace ?? 1) - this.tempo) * Math.min(1, dt * 9);
+      const slow = dt * this.pace * this.tempo;
       this.time += slow;
       this.simulate(slow);
     } else if (this.phase !== "paused") {
@@ -4567,12 +4590,12 @@ export class Flight3D {
     this.world.vapour.render(this.renderer, this.camera, phone && this.odd);
     this.rays.clouds = this.world.vapour.picture;
     this.shutter(dt);
-    this.deck.render(this.renderer, this.scene.environment, this.input, this.phase === "playing", this.rackPick, this.rackT.map((t, i) => 1 - Math.max(0, t) / RACK[i].reload), this.time, dt, this.calm.matches, phone ? this.tick % detail.deckEvery !== 1 : this.odd);
+    this.deck.render(this.renderer, this.scene.environment, this.input, this.phase === "playing" && !this.race, this.rackPick, this.rackT.map((t, i) => 1 - Math.max(0, t) / RACK[i].reload), this.time, dt, this.calm.matches, phone ? this.tick % detail.deckEvery !== 1 : this.odd);
     if (menu) {
       const gone = this.pos.distanceTo(this.home) / this.speed;
       u.uExposure.value = this.exposure * clamp(Math.min(gone + 0.15, LAP / this.speed - gone), 0, 1) * this.dawn;
       if (this.poster.stale && this.menuT > 0.5) this.wallpaper();
-    } else u.uExposure.value = this.exposure * (this.battle ? this.battle.shade : this.veil > 0 ? clamp(Math.abs(this.veil - 0.45) * 3.6 - 0.35, 0, 1) : 1);
+    } else u.uExposure.value = this.exposure * (this.battle ? this.battle.shade : this.race ? (this.race.stage === "load" ? 0 : this.dawn) : 1);
     if (phone) this.world.aim(this.camera);
     this.composer.render(dt);
     if (menu) this.g.clearRect(0, 0, this.W, this.H);
@@ -4665,7 +4688,6 @@ export class Flight3D {
     this.stepped = dt;
     const tour = this.tour!;
     tour.update(dt, { steer: 0, want: 12, push: 0.9, brake: false, free: true, auto: false, easy: true, burn: 0 }, true, this.vessel.knots.nitro);
-    this.turnGun(dt);
     this.board();
     for (const f of this.craft.flames) f.visible = false;
     this.nextLap(dt);
@@ -4776,11 +4798,13 @@ export class Flight3D {
       const y = thrown ? thrown.y - 0.6 : b.pos.y;
       this.camY += (y - this.camY) * (cut ? 1 : 1 - Math.exp(-dt * (riding ? (b.air > 0.1 && y > this.camY ? 5 : 15) : !this.vessel.ski ? 1.7 : b.pos.y < this.camY ? 6.5 : 3.5)));
       const rush = clamp((this.speed - this.vessel.knots.cruise) / 50, -0.7, 1);
-      if (riding) this.camTilt += ((thrown ? 0 : clamp(b.pitch, -0.6, 0.6) * 0.75 + (this.stage === "boss" ? 0.085 : 0)) - this.camTilt) * (cut ? 1 : 1 - Math.exp(-dt * 5));
+      if (riding) this.camTilt += ((thrown ? 0 : clamp(b.pitch, -0.6, 0.6) * 0.75) - this.camTilt) * (cut ? 1 : 1 - Math.exp(-dt * 5));
       const tip = riding ? this.camTilt : 0;
-      this.camQuat.setFromEuler(this.e.set((riding ? -0.16 : -0.15) + tip, this.camYaw, b.roll * 0.2));
+      // At the start it comes round from the front.
+      const view = this.camYaw + (this.race?.view ?? 0);
+      this.camQuat.setFromEuler(this.e.set((riding ? -0.16 : -0.15) + tip, view, b.roll * 0.2));
       const far = back + (rush * 3 + this.burn * 5) * Math.min(1, near);
-      this.camPos.set(0, up - Math.sin(tip) * far, far).applyAxisAngle(this.a.set(0, 1, 0), this.camYaw);
+      this.camPos.set(0, up - Math.sin(tip) * far, far).applyAxisAngle(this.a.set(0, 1, 0), view);
       this.camPos.add(this.a.set(thrown?.x ?? b.pos.x, this.camY, thrown?.z ?? b.pos.z));
       if (riding) {
         if (cut) this.camRoom = 1;
@@ -4880,7 +4904,7 @@ export class Flight3D {
   /** Lowers the render resolution when frames run long, and raises it again when they don't. */
   private tune(raw: number): void {
     if ((this.phase !== "playing" && this.phase !== "menu") || document.hidden || raw > 0.25) return;
-    if (this.battle && this.battle.shade < 1) {
+    if ((this.battle && this.battle.shade < 1) || this.race?.stage === "load") {
       // The land is being built behind a dark picture. That says nothing about the fight.
       this.rest = Math.max(this.rest, 0.8);
       this.mean = 1 / 60;
@@ -5207,7 +5231,12 @@ export class Flight3D {
     for (const k of c ? [] : this.pickups) if (this.project(k.mesh.position, p)) text(PICKUP_LOOK[k.type].tag, p.x, p.y - 18, PICKUP_LOOK[k.type].color);
 
     if (this.battle && !this.battle.loading) this.battle.paint({ g, W: this.W, H: this.H, small, pad, time: this.time, project: (at, out) => this.project(at, out), edge, text, mono }, this.pos, this.fwd, this.speed, this.lock ? (this.lock as Foe & { seat: number }).seat : -1);
-    if (this.alive && !c && (!this.battle || this.battle.free)) {
+    // Behind the loading card as well: the first map and dial ever drawn make the browser stop for a moment.
+    if (this.race) {
+      this.race.paint(g, this.W, (at, out) => this.project(at, out), mono);
+      if (!this.race.free) this.tour!.paint(g, this.W, this.H, { pad, small, nitro: this.nitro, burning: this.burning, crazy: CRAZY, riders: this.race.marks, gate: this.race.gate(this.c), time: this.time });
+    }
+    if (this.alive && !c && !this.race && (!this.battle || this.battle.free)) {
       // Gunsight, with charge ring.
       this.aim(this.a);
       this.project(this.b.copy(this.pos).addScaledVector(this.a, this.aimDist), p);
@@ -5270,8 +5299,7 @@ export class Flight3D {
         g.lineWidth = 2;
         g.stroke();
       }
-      if (this.riding) this.tour!.paint(g, this.W, this.H, { pad, small, nitro: this.nitro, burning: this.burning, crazy: CRAZY, buoys: this.buoys.map((b) => b.root.position), pickups: this.pickups.map((k) => k.mesh.position), foes: this.foes, time: this.time, project: (at, out) => this.project(at, out) });
-      else if (!pit && pad && this.W > this.H) {
+      if (!pit && pad && this.W > this.H) {
         // Both readings on the left: the right thumb's buttons need the other side, and the nitro button is its own gauge.
         g.font = mono(12, 700);
         g.textAlign = "right";
@@ -5338,7 +5366,9 @@ export class Flight3D {
       if (f.world) {
         if (this.project(f.world, p)) text(f.text, p.x, p.y - f.t * 40, f.color);
       } else {
-        text(f.text, this.W / 2, this.H * 0.4 - row * 26 - f.t * 12, f.color);
+        // On the road they hang high, newest first, and never in front of what comes.
+        if (!this.race) text(f.text, this.W / 2, this.H * 0.4 - row * 26 - f.t * 12, f.color);
+        else if (row < 3) text(f.text, this.W / 2, this.H * 0.34 + row * f.size * 1.25, f.color);
         row += 1;
       }
     }
@@ -5350,8 +5380,8 @@ export class Flight3D {
       if (b.t >= b.life) this.banner = null;
       else {
         g.globalAlpha = clamp(k, 0, 1);
-        const size = clamp(this.W * 0.05, 30, 62);
-        const y = this.H * 0.37;
+        const size = this.race ? clamp(this.W * 0.032, 24, 44) : clamp(this.W * 0.05, 30, 62);
+        const y = this.H * (this.race ? 0.235 : 0.37);
         const grad = g.createLinearGradient(0, 0, this.W, 0);
         grad.addColorStop(0, "rgba(2,6,14,0)");
         grad.addColorStop(0.5, "rgba(2,6,14,0.62)");
@@ -5554,6 +5584,7 @@ export class Flight3D {
       rack: { pick: this.rackPick, ready: RACK.map((x, i) => Math.round(50 * (1 - this.rackT[i] / x.reload)) / 50), view: this.chaseOn, watching: this.chase !== null },
       weather: LOOKS[this.weather].name,
       battle: this.battle?.hud,
+      race: this.race ? { ...this.race.hud, nitro: Math.round(this.nitro * 25) / 25, burning: this.burning, jump: this.tour!.bike.air < 0.25 } : undefined,
       pad: this.pad ? { autoFly: this.autoFly, autoShot: this.autoShot, nitro: Math.round(this.nitro * 25) / 25, burning: this.burning, locked: this.lock !== null && this.lockT >= LOCK_TIME, jump: this.low && this.vessel.jump > 0 ? this.ship.air < 0.25 : undefined } : undefined,
       pit: this.camMode !== 3 || this.low ? undefined : {
         kmh: Math.round((this.speed * 4.6) / 5) * 5, alt: Math.round((this.pos.y * 3) / 10) * 10, g: Math.round(this.gLoad * 2) / 2, nitro: Math.round(this.nitro * 50) / 50, burning: this.burning,

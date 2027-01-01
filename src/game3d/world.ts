@@ -12,7 +12,7 @@ import { detail } from "./detail";
 import { Mirror } from "./mirror";
 import { lit } from "./lights";
 import type { Bump } from "./riding";
-import { DECK, LAMP_HEAD, lampGeometry, meterUv, railGeometry, ROAD_Y, roadDistance, roadIndex, roadInTile, roadPlace, roadPoint, Traffic } from "./roads";
+import { DECK, LAMP_HEAD, lampGeometry, meterUv, railGeometry, ROAD_Y, roadGap, roadIndex, roadInTile, roadPlace, roadPoint, Traffic, wind } from "./roads";
 import type { Pbr } from "./surfaces";
 import { groundHeight, SEG, TILE, tileHeights } from "./terrain";
 import { Clouds } from "./clouds";
@@ -822,17 +822,18 @@ export class World {
         .replace("#include <color_fragment>", `
           { vec3 t = texture2D(tRoad, vWp.xz / 9.0).rgb; rN = texture2D(tRoadN, vWp.xz / 9.0);
             float n = texture2D(uNoise, vWp.xz / 74.0).b, m = texture2D(uNoise, vWp.zx / 19.0).b;
+            bool wide = uLevel > 0.0; float edge = wide ? 13.0 : 8.3;
             float u = vRoad.x, v = vRoad.y, aa = max(fwidth(u) * 0.7, 0.004);
             /* Tyres polish two tracks in each lane. */
             float track = exp(-pow(abs(abs(mod(abs(u), 4.4) - 2.2) - 0.8) * 2.4, 2.0));
             t *= 1.0 - track * 0.16;
-            float line = 2.0 - smoothstep(0.1, 0.1 + aa, abs(abs(u) - 8.3)) - smoothstep(0.09, 0.09 + aa, abs(abs(u) - 0.24));
-            line += (1.0 - smoothstep(0.08, 0.08 + aa, abs(abs(u) - 4.4))) * step(fract(v / 12.0), 0.36);
+            float line = 2.0 - smoothstep(0.1, 0.1 + aa, abs(abs(u) - edge)) - smoothstep(0.09, 0.09 + aa, abs(abs(u) - 0.24));
+            line += (1.0 - smoothstep(0.08, 0.08 + aa, min(abs(abs(u) - 4.4), abs(abs(u) - (wide ? 8.8 : 4.4))))) * step(fract(v / 12.0), 0.36);
             t = mix(t, vec3(0.62, 0.6, 0.54), clamp(line, 0.0, 1.0) * smoothstep(0.28, 0.5, m + rN.a * 0.2) * 0.85);
             rPud = smoothstep(0.47 - uRain * 0.14, 0.55 - uRain * 0.12, n * 0.72 + m * 0.28 + track * 0.04);
             rWet = clamp(max(rPud, 0.55 + uRain * 0.45), 0.0, 1.0);
             /* Snow is ploughed to the edges and stays between the wheel tracks. */
-            float drift = uSnow * smoothstep(0.3, 0.75, m * 0.6 + rN.a * 0.35 + smoothstep(6.5, 9.0, abs(u)) * 0.45 - track * 0.3);
+            float drift = uSnow * smoothstep(0.3, 0.75, m * 0.6 + rN.a * 0.35 + smoothstep(edge - 1.8, edge + 0.7, abs(u)) * 0.45 - track * 0.3);
             rPud *= 1.0 - drift;
             diffuseColor.rgb = mix(t * mix(1.0, 0.42, rWet), vec3(0.5, 0.57, 0.66), drift * 0.8); }`)
         .replace("#include <roughnessmap_fragment>", "float roughnessFactor = mix(mix(rN.b, 0.34, rWet), 0.05, rPud);")
@@ -844,7 +845,7 @@ export class World {
         .replace("#include <emissivemap_fragment>", `
           for (int i = 0; i < 2; i++) {
             float k = floor(vRoad.y / 50.0) + float(i); float s = mod(k, 2.0) < 0.5 ? 1.0 : -1.0;
-            vec2 d = vec2(vRoad.x - s * 6.9, vRoad.y - k * 50.0);
+            vec2 d = vec2(vRoad.x - s * (uLevel > 0.0 ? 11.3 : 6.9), vRoad.y - k * 50.0);
             totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.7, 0.36) * uLamps * 9.0 / (1.0 + dot(d, d) / 46.0) / (1.0 + dot(d, d) / 210.0);
           }`)
         .replace("#include <opaque_fragment>", `
@@ -1102,8 +1103,8 @@ export class World {
         const y = at(x, z);
         if (y < -1.5) continue;
         const slope = Math.abs(at(Math.min(TILE, x + 12), z) - y) + Math.abs(at(x, Math.min(TILE, z + 12)) - y);
-        const road = roadDistance(ox + x, oz + z);
-        if (road < 21 || (this.riding && road < 130 && cleared(ox + x, oz + z))) continue;
+        const road = roadGap(ox + x, oz + z);
+        if (road < (this.riding ? 27 : 21) || (this.riding && road < 130 && cleared(ox + x, oz + z))) continue;
         const pick = hash2(k, seed, 7);
         if (!light && !(this.riding && road < 400) && k < 1100 && y > 2.5 && y < 26 && slope < 7 && road > 60) light = new THREE.Vector3(x, y - 1, z);
         if (pick < (slope > 13 ? 0.12 : y < 5 ? 0.1 : 0.012)) {
@@ -1138,7 +1139,7 @@ export class World {
         if (y < 2.6 || y > 270) continue;
         const wood = fbm((ox + x) / 230, (oz + z) / 230, 2, 77);
         if (Math.abs(wood - 0.46) * 5 + hash2(k, seed, 23) * 0.6 > 0.95) continue;
-        if (Math.abs(at(Math.min(TILE, x + 12), z) - y) + Math.abs(at(x, Math.min(TILE, z + 12)) - y) > 17 || roadDistance(ox + x, oz + z) < 17 || (this.riding && cleared(ox + x, oz + z))) continue;
+        if (Math.abs(at(Math.min(TILE, x + 12), z) - y) + Math.abs(at(x, Math.min(TILE, z + 12)) - y) > 17 || roadGap(ox + x, oz + z) < (this.riding ? 23 : 17) || (this.riding && cleared(ox + x, oz + z))) continue;
         const s = 0.5 + hash2(k, seed, 24) ** 2 * 0.9;
         place(bushes, x, y - 0.4, z, k, s * (0.8 + hash2(k, seed, 25) * 0.5), s, s);
       }
@@ -1196,7 +1197,7 @@ export class World {
     ]) if (m) built.push(m);
 
     yield;
-    const way = roadInTile(ox, oz, TILE, groundHeight);
+    const way = roadInTile(ox, oz, TILE, groundHeight, this.riding);
     if (way) {
       if (this.roads && this.beams) {
         const [a, b] = [pick(way.road, null, ox, oz), pick(way.deck, null, ox, oz)];
@@ -1294,7 +1295,7 @@ export class World {
       return d >= cr + r ? null : { nx: d > 0.001 ? dx / d : 1, nz: d > 0.001 ? dz / d : 0, deep: cr + r - d, kind, vx: 0, vz: 0 };
     };
     const at = roadPlace(x, z);
-    if (Math.abs(at.u) > 8.5 && Math.abs(at.u) < 12 && y < ROAD_Y + 9 && y > ROAD_Y - 3) {
+    if (Math.abs(at.u) > DECK - 2 && Math.abs(at.u) < DECK + 1.5 && y < ROAD_Y + 9 && y > ROAD_Y - 3) {
       // Lamps stand every fifty metres, on one side and then on the other.
       const n = Math.round(z / 50);
       const p = roadPoint(at.k, n * 50, (n % 2 === 0 ? 1 : -1) * (DECK - 0.4), this.at);
@@ -1343,6 +1344,7 @@ export class World {
     this.queue = [];
     this.center = "";
     this.riding = on;
+    wind(on);
     if (on) this.found();
     if (this.town) {
       this.town.on = this.town.group.visible = on;

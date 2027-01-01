@@ -42,7 +42,6 @@ export interface Machine {
   /** How far the springs travel. */
   travel: readonly [front: number, rear: number];
   gunAt: P;
-  gun: G;
   /** Headlights, for their beams. */
   beams: P[];
   crate: Crate;
@@ -343,20 +342,6 @@ function radiator(k: Kit, w: number, h: number, y: number, z: number, tilt = -0.
   if (fine) for (let i = 0; i < 16; i += 1) k.add(KIND.alu, put(new THREE.BoxGeometry(w * 0.92, 0.008, 0.02).translate(0, (i / 15 - 0.5) * h * 0.92, -0.055)));
 }
 
-/** Two short barrels, one on each side of the fork, on a common yoke. */
-function twin(gap: number): G {
-  const k = new Kit();
-  for (const s of [-1, 1]) {
-    k.add(KIND.black, aim(lathe([[0, 0], [0.085, 0], [0.085, 0.42], [0.05, 0.46], [0.05, 0.95], [0.066, 0.96], [0.066, 1.12], [0.03, 1.12], [0.03, 1.0], [0, 1.0]], fine ? 16 : 8), [s * gap, 0, 0.34], [0, 0, -1]));
-    k.add(KIND.black, block(0.18, 0.2, 0.34, 0.03).translate(s * gap, 0, 0.2));
-  }
-  k.add(KIND.black, bar([-gap, 0, 0.2], [gap, 0, 0.2], 0.045));
-  const { geo } = k.build().metal!;
-  geo.deleteAttribute("aFly");
-  geo.deleteAttribute("aTag");
-  return geo;
-}
-
 const slit = (x: number, y: number, z: number, w: number, h: number, turn: number, roll = 0): G => block(w, h, 0.06, 0.015).rotateZ(roll).rotateY(turn).translate(x, y, z);
 const both = (f: (s: number) => G): G[] => [1, -1].map(f);
 export const merged = (list: G[]): G => {
@@ -454,7 +439,7 @@ export function rosso(): Machine {
     frame: frame.build(), steer: steer.build(), fork: fork.build(), front: front.build(), arm: arm.build(), rear: rear.build(), glass: pane.glass, dials, loose: false,
     lamps: [...both((s) => slit(s * 0.21, 2.2, -2.19, 0.24, 0.05, s * -0.5, s * 0.16)).map((g): Lamp => [g, "#eaf6ff", 9]), ...both((s) => slit(s * 0.3, 2.09, -2.1, 0.03, 0.12, s * -0.7)).map((g): Lamp => [g, "glow", 3])],
     steerLamps: [], rims: [], stop: merged(both((s) => slit(s * 0.075, 2.72, 2.4, 0.13, 0.045, s * 0.4))),
-    crew, helm: { at: head, axis, swing: 0.42 }, axles, pivot: [1.18, 0.6], travel: [0.2, 0.2], gunAt: [0, 1.78, -1.72], gun: twin(0.36), beams: [[-0.2, 2.2, -2.3], [0.2, 2.2, -2.3]],
+    crew, helm: { at: head, axis, swing: 0.42 }, axles, pivot: [1.18, 0.6], travel: [0.2, 0.2], gunAt: [0, 1.78, -1.72], beams: [[-0.2, 2.2, -2.3], [0.2, 2.2, -2.3]],
     crate: CRATE, solids: solidsOf(crew, [[0, 2.42, -0.3], [0.42, 0.42, 0.75], "paint"], [[0, 2.5, 1.7], [0.26, 0.2, 0.6], "paint"]),
     pipes: [[0.47, 0.73, 1.33], [0.47, 1.0, 1.28]], pipe: 0.12, tips: [[-0.52, 1.9, 1.5], [0.52, 1.9, 1.5]], eye: [0, 3.34, 0.02],
   };
@@ -524,7 +509,7 @@ export function dune(): Machine {
   return {
     frame: frame.build(), steer: steer.build(), fork: fork.build(), front: front.build(), arm: arm.build(), rear: rear.build(), glass: null, dials, loose: true,
     lamps: [], steerLamps: [[block(0.3, 0.16, 0.06, 0.03).translate(0, 2.28, -1.62), "#eaf6ff", 8], ...both((s) => slit(s * 0.2, 2.42, -1.59, 0.03, 0.18, 0)).map((g): Lamp => [g, "glow", 3])], rims: [],
-    stop: slit(0, 2.78, 2.5, 0.2, 0.05, 0), crew, helm: { at: head, axis, swing: 0.55 }, axles, pivot: [1.14, 0.66], travel: [0.44, 0.44], gunAt: [0, 1.72, -1.5], gun: twin(0.42), beams: [[0, 2.28, -1.75]],
+    stop: slit(0, 2.78, 2.5, 0.2, 0.05, 0), crew, helm: { at: head, axis, swing: 0.55 }, axles, pivot: [1.14, 0.66], travel: [0.44, 0.44], gunAt: [0, 1.72, -1.5], beams: [[0, 2.28, -1.75]],
     crate: CRATE, solids: solidsOf(crew, [[0, 2.45, -0.5], [0.4, 0.36, 0.7], "paint"], [[0, 2.6, 1.6], [0.24, 0.14, 0.8], "paint"]),
     pipes: [[0.38, 2.34, 1.9]], pipe: 0.13, tips: [[-0.5, 2.12, 1.55], [0.62, 2.0, 1.55]], eye: [0, 4.08, 0.12],
   };
@@ -599,7 +584,7 @@ export function vipera(): Machine {
   return {
     frame: frame.build(), steer: steer.build(), fork: fork.build(), front: front.build(), arm: arm.build(), rear: rear.build(), glass: null, dials, loose: true,
     lamps: [], steerLamps: [...both((s) => slit(s * 0.15, 2.14, -1.95, 0.17, 0.045, s * -0.5, s * 0.35)).map((g): Lamp => [g, "#eaf6ff", 9]), [slit(0, 1.97, -1.92, 0.22, 0.05, 0), "#dff0ff", 5]], rims: [],
-    stop: merged(both((s) => slit(s * 0.06, 2.64, 2.12, 0.1, 0.04, s * 0.4))), crew, helm: { at: head, axis, swing: 0.48 }, axles, pivot: [1.16, 0.62], travel: [0.22, 0.22], gunAt: [0, 1.7, -1.6], gun: twin(0.42), beams: [[0, 2.1, -2.08]],
+    stop: merged(both((s) => slit(s * 0.06, 2.64, 2.12, 0.1, 0.04, s * 0.4))), crew, helm: { at: head, axis, swing: 0.48 }, axles, pivot: [1.16, 0.62], travel: [0.22, 0.22], gunAt: [0, 1.7, -1.6], beams: [[0, 2.1, -2.08]],
     crate: CRATE, solids: solidsOf(crew, [[0, 2.45, -0.3], [0.44, 0.42, 0.7], "paint"], [[0, 2.42, 1.4], [0.24, 0.18, 0.6], "paint"]),
     pipes: [[0.57, 1.28, 1.68]], pipe: 0.16, tips: [[-0.54, 1.84, 1.3], [0.64, 1.84, 1.3]], eye: [0, 3.66, 0.12],
   };
@@ -686,7 +671,7 @@ export function nomad(): Machine {
   return {
     frame: frame.build(), steer: steer.build(), fork: fork.build(), front: front.build(), arm: arm.build(), rear: rear.build(), glass: pane.glass, dials, loose: false,
     lamps: [...both((s) => slit(s * 0.24, 2.32, -1.94, 0.24, 0.13, s * -0.55, s * 0.2)).map((g): Lamp => [g, "#eaf6ff", 8]), ...both((s) => new THREE.CircleGeometry(0.115, 18).rotateY(Math.PI).translate(s * 0.8, 1.72, -0.99)).map((g): Lamp => [g, "#ffe9b8", 6])], steerLamps: [], rims: [],
-    stop: slit(0, 2.5, 2.33, 0.26, 0.07, 0), crew, helm: { at: head, axis, swing: 0.5 }, axles, pivot: [1.16, 0.66], travel: [0.4, 0.4], gunAt: [0, 1.84, -1.74], gun: twin(0.46), beams: [[-0.24, 2.32, -2.05], [0.24, 2.32, -2.05]],
+    stop: slit(0, 2.5, 2.33, 0.26, 0.07, 0), crew, helm: { at: head, axis, swing: 0.5 }, axles, pivot: [1.16, 0.66], travel: [0.4, 0.4], gunAt: [0, 1.84, -1.74], beams: [[-0.24, 2.32, -2.05], [0.24, 2.32, -2.05]],
     crate: CRATE, solids: solidsOf(crew, [[0, 2.5, -0.5], [0.54, 0.44, 0.7], "paint"], [[0, 1.92, 1.66], [0.86, 0.42, 0.5], 0.42]),
     pipes: [[-0.51, 1.75, 2.26]], pipe: 0.15, tips: [[-1.02, 1.95, 1.6], [1.02, 1.95, 1.6]], eye: [0, 3.94, 0.36],
   };
@@ -756,7 +741,7 @@ export function baron(): Machine {
   return {
     frame: frame.build(), steer: steer.build(), fork: fork.build(), front: front.build(), arm: arm.build(), rear: rear.build(), glass: null, dials, loose: true,
     lamps: [], steerLamps: [[new THREE.SphereGeometry(0.235, 22, 10, 0, Math.PI * 2, 0, 1.1).scale(1, 0.4, 1).rotateX(-Math.PI / 2).translate(0, 2.1, -1.93), "#fff1d6", 5]], rims: [],
-    stop: knob([0, 1.62, 2.42], 0.09, 1.3, 1, 0.5), crew, helm: { at: head, axis, swing: 0.42 }, axles, pivot: [0.92, 0.84], travel: [0.2, 0.16], gunAt: [0, 1.62, -1.95], gun: twin(0.44), beams: [[0, 2.1, -2.1]],
+    stop: knob([0, 1.62, 2.42], 0.09, 1.3, 1, 0.5), crew, helm: { at: head, axis, swing: 0.42 }, axles, pivot: [0.92, 0.84], travel: [0.2, 0.16], gunAt: [0, 1.62, -1.95], beams: [[0, 2.1, -2.1]],
     crate: CRATE, solids: solidsOf(crew, [[0, 2.2, -0.45], [0.42, 0.34, 0.75], "paint"], [[0, 1.76, 1.7], [0.36, 0.12, 0.7], "paint"]),
     pipes: [[0.54, 0.52, 2.42], [0.54, 0.82, 2.16]], pipe: 0.12, tips: [[-0.66, 1.5, 1.5], [0.72, 1.5, 1.5]], eye: [0, 3.42, 0.86],
   };
@@ -818,7 +803,7 @@ export function volt(): Machine {
     frame: frame.build(), steer: steer.build(), fork: fork.build(), front: front.build(), arm: arm.build(), rear: rear.build(), glass: pane.glass, dials, loose: false,
     lamps: [[slit(0, 2.12, -2.27, 0.66, 0.04, 0), "#eaf6ff", 10], ...both((s) => slit(s * 0.37, 2.16, -2.1, 0.04, 0.16, s * -0.7)).map((g): Lamp => [g, "#eaf6ff", 6]), [merged(line), "glow", 3.2], [merged(both((s) => slit(s * 0.325, 1.02, -0.22, 0.02, 0.6, 0))), "glow", 3]], steerLamps: [],
     rims: [merged([hoop(0.66, 0.155), hoop(0.66, -0.155)]), merged([hoop(0.68, 0.23), hoop(0.68, -0.23)])],
-    stop: slit(0, 2.6, 2.38, 0.4, 0.035, 0), crew, helm: { at: head, axis, swing: 0.42 }, axles, pivot: [1.1, 0.72], travel: [0.22, 0.22], gunAt: [0, 1.7, -1.78], gun: twin(0.42), beams: [[-0.22, 2.12, -2.4], [0.22, 2.12, -2.4]],
+    stop: slit(0, 2.6, 2.38, 0.4, 0.035, 0), crew, helm: { at: head, axis, swing: 0.42 }, axles, pivot: [1.1, 0.72], travel: [0.22, 0.22], gunAt: [0, 1.7, -1.78], beams: [[-0.22, 2.12, -2.4], [0.22, 2.12, -2.4]],
     crate: CRATE, solids: solidsOf(crew, [[0, 2.35, -0.4], [0.44, 0.42, 0.8], "paint"], [[0, 2.36, 1.75], [0.28, 0.16, 0.65], "paint"]),
     pipes: [[-0.14, 2.46, 2.36], [0.14, 2.46, 2.36]], pipe: 0.1, tips: [[-0.54, 1.86, 1.5], [0.54, 1.86, 1.5]], eye: [0, 3.44, 0.1],
   };

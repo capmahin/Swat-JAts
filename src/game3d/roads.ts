@@ -11,20 +11,39 @@ import { hash2 } from "./textures";
 export const ROAD_Y = 13;
 const GAP = 2400;
 const HALF = 9;
+/** The same for the riders: three lanes each way instead of two. Everything that flies or floats keeps the narrow one. */
+const WIDE = 13.4;
 const LAMP_GAP = 50;
 
 export const roadIndex = (x: number): number => Math.round(x / GAP);
 
-export function roadX(k: number, z: number): number {
-  const a = hash2(k, 1, 61) * 6.28;
-  const b = hash2(k, 2, 61) * 6.28;
+const turns = new Map<number, readonly [number, number, number]>();
+const turnsOf = (k: number): readonly [number, number, number] => {
+  let t = turns.get(k);
+  if (!t) turns.set(k, (t = [hash2(k, 1, 61) * 6.28, hash2(k, 2, 61) * 6.28, hash2(k, 3, 61) * 6.28]));
+  return t;
+};
+/** The line the land is levelled for. */
+function line(k: number, z: number): number {
+  const [a, b] = turnsOf(k);
   return k * GAP + 260 * Math.sin(z / 900 + a) + 90 * Math.sin(z / 370 + b);
+}
+
+/** For the riders the road winds from side to side on its level strip: those who race need bends. The land stays as it is. */
+const SWAY = 14;
+let winding = false;
+export const wind = (on: boolean): void => void (winding = on);
+
+export function roadX(k: number, z: number): number {
+  return winding ? line(k, z) + SWAY * Math.sin(z / 78 + 1.3 * Math.sin(z / 430 + turnsOf(k)[2])) : line(k, z);
 }
 
 const slope = (k: number, z: number): number => (roadX(k, z + 2) - roadX(k, z - 2)) / 4;
 
-/** Distance to the nearest road centre line, ignoring its slant. */
-export const roadDistance = (x: number, z: number): number => Math.abs(x - roadX(roadIndex(x), z));
+/** Distance to the middle of the nearest level strip, ignoring its slant: what the land is shaped by. */
+export const roadDistance = (x: number, z: number): number => Math.abs(x - line(roadIndex(x), z));
+/** Distance to the middle of the road that lies on it. */
+export const roadGap = (x: number, z: number): number => Math.abs(x - roadX(roadIndex(x), z));
 
 /** A place in the road's own terms: which road, metres to the right of its middle (seen looking towards +z: +x), and its slant there. */
 export function roadPlace(x: number, z: number): { k: number; u: number; s: number } {
@@ -40,8 +59,16 @@ export function roadPoint(k: number, z: number, u: number, out: THREE.Vector3): 
   return out.set(roadX(k, z) + u * l, ROAD_Y, z - u * s * l);
 }
 export const roadSlope = slope;
-/** Half the width of the deck with its hard shoulders. */
-export const DECK = HALF + 1.6;
+/** How sharply a road turns for someone who goes along it: radians a metre, to the left above 0. */
+export function roadBend(k: number, z: number, way: number, over = 12): number {
+  const [a, b] = [slope(k, z - (way * over) / 2), slope(k, z + (way * over) / 2)];
+  return (Math.atan(b) - Math.atan(a)) / (over * Math.hypot(1, (a + b) / 2));
+}
+/** Half the width of the riders' deck with its hard shoulders, and the middles of its lanes. */
+export const DECK = WIDE + 1.6;
+export const LANES = [2.35, 6.6, 10.9] as const;
+/** Beyond the deck the road runs out into the land over this width, or the pavement lies there. */
+export const VERGE = DECK + 4.9;
 
 /** Vertex-colored copy of a geometry. */
 export function tint(g: THREE.BufferGeometry, color: string, boost = 1): THREE.BufferGeometry {
@@ -80,7 +107,8 @@ export interface RoadPieces {
 }
 
 /** The stretch of road whose centre line lies inside a tile, in the tile's own space. */
-export function roadInTile(ox: number, oz: number, size: number, ground: (x: number, z: number) => number): RoadPieces | null {
+export function roadInTile(ox: number, oz: number, size: number, ground: (x: number, z: number) => number, wide = false): RoadPieces | null {
+  const half = wide ? WIDE : HALF;
   const ks = [roadIndex(ox), roadIndex(ox + size)];
   const pos: number[] = [];
   const uv: number[] = [];
@@ -110,7 +138,7 @@ export function roadInTile(ox: number, oz: number, size: number, ground: (x: num
         return [roadX(k, z) + u * l - ox, y, z - u * s * l - oz];
       };
       const quad = (a: number[], b: number[], c: number[], d: number[], out: number[]): void => void out.push(...a, ...b, ...c, ...b, ...d, ...c);
-      const w = HALF + 1.6;
+      const w = half + 1.6;
       quad(edge(z0, -w, ROAD_Y), edge(z1, -w, ROAD_Y), edge(z0, w, ROAD_Y), edge(z1, w, ROAD_Y), pos);
       quad([-w, z0], [-w, z1], [w, z0], [w, z1], uv);
       // Steel girders under both edges, and the underside.
@@ -131,17 +159,17 @@ export function roadInTile(ox: number, oz: number, size: number, ground: (x: num
       const s = slope(k, mid);
       const yaw = Math.atan(s);
       for (const q of [-1, 1]) {
-        const e = edge(mid, (HALF + 1.1) * q, ROAD_Y);
+        const e = edge(mid, (half + 1.1) * q, ROAD_Y);
         put(rails, e[0], ROAD_Y, e[2], yaw, 1, 1, Math.hypot(1, s));
       }
       const n = Math.round(z0 / STEP);
       if (n % (LAMP_GAP / STEP) === 0) {
         const q = (n / (LAMP_GAP / STEP)) % 2 === 0 ? 1 : -1;
-        const e = edge(z0, (HALF + 1.2) * q, ROAD_Y);
+        const e = edge(z0, (half + 1.2) * q, ROAD_Y);
         put(lamps, e[0], ROAD_Y, e[2], Math.atan(slope(k, z0)) + (q > 0 ? 0 : Math.PI));
         const g = ground(roadX(k, z0), z0);
         if (g < ROAD_Y - 5) {
-          for (const u of [-6.5, 6.5]) {
+          for (const u of [2.5 - half, half - 2.5]) {
             const f = edge(z0, u, 0);
             put(piers, f[0], ROAD_Y - 2.4, f[2], yaw, 1, ROAD_Y - 2.4 - g + 3, 1);
           }

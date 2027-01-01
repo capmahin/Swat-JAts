@@ -78,12 +78,30 @@ The start screen has four shelves next to the hangar strip: **Jets**, **Speedboa
 | **MB-5 Baron** | V-twin cruiser |
 | **MB-6 Volt** | Electric street bike |
 
-- **A / D** lean into the turn, or the mouse. **W** is full throttle, **S** or **X** brakes; keep holding it after stopping to roll back. **Shift** is nitro, **Z** jumps.
-- Let go of the bars and the bike follows the road by itself. Leave the road whenever you like: the land, trees and rocks are solid, and dirt bikes climb best.
-- **Traffic** reacts to you: drivers make room, sound the horn, swerve, or flee when shots fall. The black cars hunt you.
-- **HUD**: speed, gear and revs on the right; a turning map with the **heat** stars on the left. The more trouble you make, the more hunters come.
-- **Tasks** on the way: Hill Run, Top Speed, Long Jump, Close Shaves, Shake Them Off.
-- A bike that is stuck backs out by itself, and if it is wedged it is set back on the road.
+Motorbikes are for racing. Press **Race** on the start screen and choose a race. **Career** has 12 races in three groups; a race opens when the one before it is done. **Quick race** lets you choose the road, the kind of race, the number of riders and the police yourself.
+
+| Race | How to win |
+| --- | --- |
+| **Sprint** | Finish in the first three |
+| **Knockout** | The last one at each gate is out |
+| **Time trial** | You against the clock |
+| **Police run** | Reach the garage before they stop you |
+| **Duel** | Beat one rider |
+
+| Do this | Computer | Phone |
+| --- | --- | --- |
+| Steer | **A / D** | left thumb |
+| Gas | **W** | always on |
+| Brake | **S** or **X** | **Brake** |
+| Nitro | **Shift** | **Nitro**, hold or tap |
+| Slow motion for tight gaps | **Space** | **Focus** |
+| Jump | **Z** | **Jump** |
+| Back on the road | **R** | by itself |
+
+- The road is wide, with three lanes each way, and bends through the city, over bridges and into the mountains. Let go of the bars and the bike keeps its lane.
+- Nitro fills when you ride close past cars, behind another rider, or jump off a ramp.
+- **Police**: the stars by the map show how badly they want you. They ram, and from three stars on they block the road: look for the gap. If you stand still beside them, you are caught.
+- **Easy**, **Normal** and **Hard** change how fast the others ride and how much the bike helps in bends.
 
 ### Team Battle
 
@@ -162,6 +180,7 @@ Everything is generated in code when the game starts; no image or model files ar
 - **Speedboats and jet skis**: a stack of boxes rounded by Catmull-Clark subdivision (`subdivide.ts`; the start screen shows it happen). Every pixel of the varnish sends out a ray that finds sky, clouds, sun, coast, waves or the craft itself (`varnish.ts`). `shipyard.ts` holds the tools, `riptide.ts`, `speedboats.ts` and `jetskis.ts` the shapes, `fittings.ts` the small parts, `rider.ts` the people on board, `skins.ts` the eight drawn skins, `boat.ts` the paint, and `fleet.ts` the numbers for speed, floating, spray and cameras. A new craft needs a shape, a paint and a row of numbers.
 - **Motorbikes**: panels cut, bent and given a rolled edge, held by real screws (`plate.ts`, `motorbikes.ts`, `cycle.ts`). The rider's arms and legs reach for bars and pegs by inverse kinematics (`rider.ts`). Two wheels with springs and grip follow the ground (`riding.ts`).
 - **Town**: every building is worked out from a number, with rooms behind the windows (`town.ts`, `facade.ts`). Drivers with their own mind (`cars.ts`, `streets.ts`), lights that move and fall on everything (`lights.ts`), and wrecks cut into real pieces (`fracture.ts`). `tour.ts` joins it all and draws the HUD.
+- **Races**: `src/race/career.ts` holds the riders, roads and races, `race.ts` how the others ride, the police and who wins, and `course.ts` the arches and arrow boards. Only riders see the wide, winding road (`roads.ts`); for all other craft it stays as it was. The screens are in `components/race.tsx`, and the race song is made from notes in `music.ts`.
 - **Fire, rain and speed**: burning wrecks are volumes with depth and heat (`volumetric.ts`), wet roads mirror the street (`mirror.ts`), and only the world is smeared by speed, not the rider (`engine.ts`).
 - **Open sea**: Gerstner waves, and a map of foam and ridges that hulls and monsters leave behind (`world.ts`, `wake.ts`). Buoyancy pushes on many points of the hull, so it climbs, leaps and lands (`buoyancy.ts`). Spray is made of particles lit by the sunset (`surf.ts`, `effects.ts`).
 - **Sea monsters** use the same things: ray traced wet skin, spray, foam, and they rock in the waves. `monsters.ts`, `razorfin.ts`

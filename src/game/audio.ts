@@ -35,6 +35,10 @@ export type SfxName =
   | "shift"
   | "gate"
   | "start"
+  | "beep"
+  | "go"
+  | "focusIn"
+  | "focusOut"
   | "ui";
 
 type AudioCtor = typeof AudioContext;
@@ -710,6 +714,25 @@ export class Sfx {
         this.tone("triangle", 330, 440, 0.12, 0.05, 0, pan);
         this.tone("triangle", 440, 660, 0.14, 0.05, 0.1, pan);
         this.tone("triangle", 660, 990, 0.24, 0.05, 0.22, pan);
+        break;
+      case "beep":
+        // The lights of the grid.
+        this.tone("square", 392, 392, 0.16, 0.05, 0, pan);
+        this.tone("sine", 196, 192, 0.2, 0.12, 0, pan);
+        break;
+      case "go":
+        this.tone("square", 784, 784, 0.5, 0.05, 0, pan);
+        this.tone("sawtooth", 392, 392, 0.45, 0.04, 0, pan, true);
+        this.tone("sine", 98, 60, 0.5, 0.25, 0, pan);
+        break;
+      case "focusIn":
+        // Time is pulled down like a slowing record.
+        this.tone("sine", 620, 90, 0.5, 0.11, 0, pan);
+        this.layer({ buf: this.noiseBuf, dur: 0.5, gain: 0.22, f: [3800, 180], attack: 0.01, pan, wet: 0.3 });
+        break;
+      case "focusOut":
+        this.tone("sine", 110, 560, 0.3, 0.09, 0, pan);
+        this.layer({ buf: this.noiseBuf, dur: 0.3, gain: 0.16, f: [260, 3600], attack: 0.08, pan, wet: 0.2 });
         break;
       case "ui":
         this.tone("triangle", 900, 700, 0.05, 0.028, 0, pan);

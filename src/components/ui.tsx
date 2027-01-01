@@ -4,6 +4,7 @@ import { CRAZY, TITLE } from "../game/edition";
 import { RACK, type RackState } from "../game/rack";
 import { UPGRADE_DEFS } from "../game/useGame";
 import { ENDINGS, SCRIPTED_BEATS, STORY_PROLOGUE, STORY_TITLE, beatForSector, type EndingId } from "../game/story";
+import { vesselOf } from "../game3d/fleet";
 import { GUIDE, GuideIcon, SPECIALS } from "./dossier";
 import { craftKind, JET_STYLES, SHIP_COLORS, SHIP_JETS, skinFor, type CraftKind } from "../game/vector";
 
@@ -447,7 +448,16 @@ function jetStatRows(style: (typeof JET_STYLES)[number]): ReadonlyArray<readonly
   ];
 }
 
-/** The three shelves of the hangar. */
+/** Bikes only race: what counts is how they ride. */
+function bikeRows(id: string): ReadonlyArray<readonly [string, number]> {
+  const v = vesselOf(id);
+  if (!v?.wheels) return [];
+  const pct = (x: number, lo: number, hi: number): number => Math.round(Math.min(1, Math.max(0.08, 0.12 + (0.88 * (x - lo)) / (hi - lo))) * 100);
+  const { grip, pull, brake, flick } = v.wheels;
+  return [["Speed", pct(v.knots.full, 50, 78)], ["Pull", pct(pull[0], 11, 19)], ["Grip", pct(grip[0], 9, 15)], ["Brakes", pct(brake, 16, 27)], ["Turning", pct(flick, 2.8, 6.4)]];
+}
+
+/** The shelves of the hangar. */
 const SHELVES: ReadonlyArray<{ kind: CraftKind; name: string; items: number[] }> = (
   [["jet", "Jets"], ["boat", "Speedboats"], ["ski", "Jet skis"], ["bike", "Motorbikes"]] as const
 ).map(([kind, name]) => ({ kind, name, items: SHIP_JETS.flatMap((_, i) => (craftKind(i) === kind ? [i] : [])) }));
@@ -541,7 +551,7 @@ export function StartOverlay({
         <h1 className="sr-only">{TITLE}</h1>
         <button type="button" className="mn-launch" onClick={press(onStart)}>
           <PlayGlyph />
-          Launch mission
+          {kind === "bike" ? "Race" : "Launch mission"}
           <kbd className="only-desktop">Enter</kbd>
         </button>
         <nav className="mn-links" aria-label="Before you fly">
@@ -550,17 +560,21 @@ export function StartOverlay({
               Team Battle <b>Jets only</b>
             </button>
           ) : null}
-          <button type="button" onClick={press(onOpenUpgrades)}>
-            Upgrades <b>{salvage} salvage</b>
-          </button>
-          <button type="button" aria-expanded={planOpen} onClick={press(() => setPlanOpen((open) => !open))}>
-            Sortie plan <b>{plan.length} of 2</b>
-          </button>
+          {kind === "bike" ? null : (
+            <>
+              <button type="button" onClick={press(onOpenUpgrades)}>
+                Upgrades <b>{salvage} salvage</b>
+              </button>
+              <button type="button" aria-expanded={planOpen} onClick={press(() => setPlanOpen((open) => !open))}>
+                Sortie plan <b>{plan.length} of 2</b>
+              </button>
+            </>
+          )}
           <button type="button" onClick={press(onOpenStory)}>
             Mission log <b>Story and controls</b>
           </button>
         </nav>
-        {planOpen ? (
+        {planOpen && kind !== "bike" ? (
           <div className="mn-plan" role="group" aria-label="Pick up to two perks for the next run">
             <p>Pick up to two perks for the next run.</p>
             {PLAN_PERKS.map((perk) => {
@@ -583,7 +597,7 @@ export function StartOverlay({
         <p className="mn-role">{ship.role}</p>
         <p className="mn-ability">{style.ability.split(" · ").join(", ")}</p>
         <dl className="mn-bars">
-          {jetStatRows(style).map(([label, value]) => (
+          {(kind === "bike" ? bikeRows(ship.id) : jetStatRows(style)).map(([label, value]) => (
             <div key={label}>
               <dt>{{ SPD: "Speed", GUNS: "Guns", HULL: "Hull", POWER: "Missile" }[label] ?? label}</dt>
               <dd aria-label={`${value} percent`}>
@@ -628,7 +642,7 @@ export function StartOverlay({
           })}
         </div>
       </div>
-      {best > 0 ? <p className="mn-best">Best score {best.toLocaleString("en-US")}</p> : null}
+      {best > 0 && kind !== "bike" ? <p className="mn-best">Best score {best.toLocaleString("en-US")}</p> : null}
     </div>
   );
 }
@@ -952,10 +966,10 @@ export function StoryLog({
     ["Mouse", "Move it to fly: the jet turns toward the cursor and the guns aim there"],
     ["Keyboard", "WASD / arrow keys. W climbs, S dives. Move the mouse to take over again"],
     ["Boats and jet skis", "Pick one in the hangar. A and D steer, W is full throttle, S slows down. The turret follows the mouse, or finds its own target. Big leaps off the waves give points"],
-    ["Motorbikes", "A and D lean into the turn, W is full throttle, S brakes. Let go of the bars and the bike follows the road by itself. Hold S after stopping to roll back. Leave the road whenever you like: dirt bikes climb best"],
-    ["Traffic and heat", "Drivers make room, honk and swerve. Crashes and wrecked cars bring heat stars, and with every star more black hunter cars. Get far enough away and they lose you"],
-    ["Ride tasks", "Hill runs, long jumps, top speed, close shaves: each one pays points and fills the nitro"],
-    ["Jump", "Z on a boat, a jet ski or a motorbike (E works too). A jump off a wave or with nitro goes higher and gives points"],
+    ["Motorbikes", "Bikes race. A and D lean into the turn, W is gas, S or X brakes, Shift is nitro, Z jumps, R brings you back to the road. Twelve races in the career, and quick races on any road"],
+    ["Races", "Sprint, knockout, duel, time trial and police run. Close passes, jumps and riding right behind somebody fill your nitro. Space is Focus: time runs slower while the bar lasts"],
+    ["Police in a race", "Patrol cars push you and block the road; every block has a gap. Stand still beside one and you are caught"],
+    ["Jump", "Z on a boat, a jet ski or a motorbike (E works too). A jump off a wave or a ramp, or with nitro, goes higher and gives points"],
     ["Nitro", "Hold Shift, or push the mouse wheel up. The tank lasts about 4 seconds and refills by itself. X brakes"],
     ["Cockpit", "C sits you in the pilot's seat, C again goes back outside. All buttons on the side panels work"],
     ["Cockpit systems", "T auto pilot · Y auto shot · H night vision. Steering yourself takes over from the auto pilot"],

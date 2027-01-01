@@ -3,7 +3,7 @@
  * and watches the rider: they make room for someone coming up fast, sound the horn and swerve
  * when the bike is on their side, race off or pull over when shots fall, and clear the way for a
  * siren. A car that is hit loses its grip and slides, spins and strikes others until it stands.
- * The black cars of the Choir drive by the same physics, but they hunt.
+ * Patrol cars drive by the same physics, but they hunt.
  */
 import * as THREE from "three";
 import { coachwork, models, PART, type Model } from "./cars";
@@ -11,14 +11,17 @@ import { detail } from "./detail";
 import { shatter, type Shard } from "./fracture";
 import type { Lights } from "./lights";
 import type { Bump, Riding } from "./riding";
-import { DECK, ROAD_Y, roadIndex, roadPlace, roadPoint, roadSlope } from "./roads";
+import { DECK, LANES, ROAD_Y, roadIndex, roadPlace, roadPoint, roadSlope, VERGE } from "./roads";
 
 const V3 = THREE.Vector3;
 type V3 = THREE.Vector3;
 const MOST = detail.phone ? 13 : 26;
-const HUNTER = 4;
+/** The kind of car the police drive, and how many of them there can be at once: those that hunt and those that block the road. */
+export const PATROL = 4;
+const FORCE = detail.phone ? 9 : 13;
 const [BEHIND, AHEAD] = [-230, detail.phone ? 430 : 620];
-const [INNER, OUTER, SHOULDER] = [2.4, 6.2, 8.9];
+const [INNER, MIDDLE, OUTER] = LANES;
+const SHOULDER = DECK - 1.7;
 /** Colours cars are really bought in. */
 const PAINTS = ["#c9ccd0", "#e9e9e4", "#17191d", "#51565c", "#7d1b18", "#1d3a5e", "#8b8f94", "#2c4a3a", "#b98a2e", "#a8451c", "#23262c", "#dfe3e6"];
 
@@ -111,6 +114,12 @@ export class Streets {
   private bikeV = 0;
   /** How many drivers are out. */
   public much = 1;
+  /** Riders wait on the grid: nobody comes from behind, and nobody is close. */
+  public grid = false;
+  /** How fast patrol cars get. */
+  public top = 86;
+  /** Whoever else throws a shade on the road: place, direction, half width and length, brake. */
+  public readonly extras: Array<{ at: V3; yaw: number; w: number; l: number; brake: number }> = [];
 
   constructor(
     private readonly bike: Riding,
@@ -123,7 +132,7 @@ export class Streets {
     this.coat = coachwork(shared.uNoise, shared.uTime, shared.uRain, shared.uLamps);
     this.scrap = coachwork(shared.uNoise, shared.uTime, shared.uRain, shared.uLamps);
     this.rows = this.kinds.map((k, i) => {
-      const n = i === HUNTER ? 8 : MOST;
+      const n = i === PATROL ? FORCE : MOST;
       const geo = k.geo.clone();
       geo.setAttribute("aPaint", new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage));
       geo.setAttribute("aLive", new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage));
@@ -138,11 +147,11 @@ export class Streets {
       return o;
     });
     const quad = new THREE.PlaneGeometry(9, 40).rotateX(-Math.PI / 2).translate(0, 0, -13);
-    quad.setAttribute("aCar", new THREE.InstancedBufferAttribute(new Float32Array((MOST + 8) * 4), 4).setUsage(THREE.DynamicDrawUsage));
+    quad.setAttribute("aCar", new THREE.InstancedBufferAttribute(new Float32Array((MOST + FORCE + 8) * 4), 4).setUsage(THREE.DynamicDrawUsage));
     this.shades = new THREE.InstancedMesh(quad, new THREE.ShaderMaterial({
       uniforms: { uLamps: shared.uLamps }, vertexShader: SHADE_V, fragmentShader: SHADE_F, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-    }), MOST + 8);
+    }), MOST + FORCE + 8);
     this.shades.count = 0;
     this.shades.frustumCulled = false;
     this.shades.renderOrder = 1;
@@ -168,7 +177,8 @@ export class Streets {
   }
 
   public clear(): void {
-    this.cars.length = 0;
+    this.cars.length = this.extras.length = 0;
+    this.grid = false;
     for (const o of this.rows) o.count = 0;
     this.shades.count = 0;
   }
@@ -176,7 +186,7 @@ export class Streets {
   private make(kind: number, way: 1 | -1, z: number, u: number, v: number): Car {
     const c: Car = {
       kind, mode: "drive", z, u, way, v, want: v, lane: u, at: new V3(), yaw: 0, pitch: 0, roll: 0, vel: new V3(), spin: 0, tip: 0,
-      paint: new THREE.Color(kind === HUNTER ? "#0b0c0f" : PAINTS[Math.floor(Math.random() * PAINTS.length)]), brake: 0, blink: 0, hp: 26 + this.kinds[kind].mass * 9, nerve: Math.random(),
+      paint: new THREE.Color(kind === PATROL ? "#0b0c0f" : PAINTS[Math.floor(Math.random() * PAINTS.length)]), brake: 0, blink: 0, hp: 26 + this.kinds[kind].mass * 9, nerve: Math.random(),
       panic: 0, aside: 0, horn: 0, pass: 0, yielded: 0, signal: 0, waited: 0, fuse: 0, bias: rand(-1, 1), stuck: 0, back: 0, lost: 0, hitT: 0,
     };
     this.settle(c, 0);
@@ -205,15 +215,17 @@ export class Streets {
     const way = (Math.random() < 0.5 ? 1 : -1) as 1 | -1;
     const slow = kind > 1 ? 0.8 : 1;
     const want = rand(17, 29) * slow;
-    const out = kind > 1 || Math.random() < 0.55;
-    const u = -way * (out ? OUTER : INNER);
+    // Lorries keep to the right, those in a hurry to the left.
+    const n2 = Math.random();
+    const u = -way * (kind > 1 ? (n2 < 0.7 ? OUTER : MIDDLE) : n2 < 0.3 ? INNER : n2 < 0.66 ? MIDDLE : OUTER);
     // Whoever is slower than the bike is met ahead, whoever is faster comes from behind.
-    const far = first ? rand(BEHIND, AHEAD) : way === go && want > this.bikeV + 2 ? BEHIND + rand(0, 30) : AHEAD - rand(0, 60);
+    if (this.grid && !first && way === go) return;
+    const far = first ? rand(this.grid ? 170 : BEHIND, AHEAD) : way === go && want > this.bikeV + 2 ? BEHIND + rand(0, 30) : AHEAD - rand(0, 60);
     if (first && Math.abs(far) < 26) return;
     const z = this.bikeZ + far * go;
     if (!this.free(z, u, 16)) return;
     const c = this.make(kind, way, z, u, want * rand(0.85, 1));
-    c.want = want * (out ? 0.92 : 1.12);
+    c.want = want * (Math.abs(u) > MIDDLE ? 0.92 : Math.abs(u) < MIDDLE ? 1.12 : 1);
     this.cars.push(c);
   }
 
@@ -223,26 +235,32 @@ export class Streets {
     const from = Math.random() < 0.72 ? -rand(120, 190) : rand(330, 420);
     const z = this.bikeZ + from * go;
     const way = (from < 0 ? go : -go) as 1 | -1;
-    const u = [INNER, OUTER, -INNER][Math.floor(Math.random() * 3)] * -way;
+    const u = LANES[Math.floor(Math.random() * 3)] * -way;
     if (!this.free(z, u, 9)) return null;
-    const c = this.make(HUNTER, way, z, u, Math.max(24, this.bikeV * 0.9));
+    const c = this.make(PATROL, way, z, u, Math.max(24, this.bikeV * 0.9));
     c.mode = "hunt";
     c.hp = 1e9;
     this.cars.push(c);
     return c;
   }
 
-  /** Carries the whole traffic to another stretch of the same road. */
-  public shift(dz: number): void {
-    for (const c of this.cars) {
-      const { u } = roadPlace(c.at.x, c.at.z);
-      const { y } = c.at;
-      const s = Math.atan(roadSlope(this.road, c.at.z));
-      roadPoint(this.road, c.at.z + dz, u, c.at);
-      c.at.y = y;
-      c.z += dz;
-      c.yaw += Math.atan(roadSlope(this.road, c.at.z)) - s;
+  /** Patrol cars across the road, with two lanes left open. */
+  public block(far: number): boolean {
+    const go = Math.cos(this.bike.yaw) > 0 ? -1 : 1;
+    const z = this.bikeZ + far * go;
+    const row = [...LANES.map((l) => -l).reverse(), ...LANES];
+    const gap = Math.floor(rand(0, 5));
+    for (const [i, u] of row.entries()) {
+      if (i === gap || i === gap + 1) continue;
+      for (const c of [...this.cars]) if (c.mode !== "hunt" && Math.abs(c.u - u) < 3 && Math.abs(c.z - z) < 14) this.remove(c);
+      const c = this.make(PATROL, go as 1 | -1, z + rand(-1.5, 1.5), u, 0);
+      c.yaw += (Math.PI / 2 + rand(-0.25, 0.25)) * (i % 2 ? 1 : -1);
+      c.mode = "rest";
+      c.blink = 2;
+      c.hp = 70;
+      this.cars.push(c);
     }
+    return true;
   }
 
   public remove(c: Car): void {
@@ -325,7 +343,8 @@ export class Streets {
     let hard = 3.4;
     const [d, side] = [(this.bikeZ - c.z) * c.way, Math.abs(this.bikeU - c.u)];
     const along = b.vel.z * c.way;
-    const other = -c.way * (Math.abs(c.lane) > 4.2 ? INNER : OUTER);
+    const at = Math.abs(c.lane);
+    const other = -c.way * (at < (INNER + MIDDLE) / 2 || at > (MIDDLE + OUTER) / 2 ? MIDDLE : c.nerve > 0.5 ? INNER : OUTER);
 
     // Someone comes up fast from behind: make room.
     if (d < 0 && d > -(14 + (along - c.v) * 1.5) && along - c.v > 5 && side < 2.1 && c.yielded <= 0 && c.aside <= 0) {
@@ -363,7 +382,7 @@ export class Streets {
       const back = (o.z - c.z) * c.way;
       if (back < 0 && back > -75) {
         want *= 0.62;
-        if (Math.abs(c.lane) < 4.2 && c.yielded <= 0 && this.clearTo(c, -c.way * OUTER)) c.lane = -c.way * OUTER;
+        if (Math.abs(c.lane) < OUTER - 1 && c.yielded <= 0 && this.clearTo(c, -c.way * OUTER)) c.lane = -c.way * OUTER;
       }
     }
     if (c.aside > 0) {
@@ -443,6 +462,16 @@ export class Streets {
     }
     c.hitT = 1;
     this.hurt(c, Math.max(0, hard - 9) * 1.5);
+  }
+
+  /** A patrol car has had enough: it slides to a halt and burns. */
+  public finish(c: Car): void {
+    if (c.mode !== "hunt") return;
+    c.mode = "loose";
+    c.hp = 0;
+    c.fuse = rand(0.9, 2);
+    c.spin = rand(-3, 3);
+    c.vel.y = 2.5;
   }
 
   /** Damage. A car in a bad way burns first, then its tank goes up. */
@@ -593,23 +622,23 @@ export class Streets {
     const d = Math.hypot(dx, dz);
     const mine = roadPlace(c.at.x, c.at.z);
     const goal = this.p;
-    const both = Math.abs(this.bikeU) < 13 && Math.abs(mine.u) < 14 && mine.k === this.road;
+    const both = Math.abs(this.bikeU) < VERGE - 1 && Math.abs(mine.u) < VERGE && mine.k === this.road;
     const look = clamp(c.v * 0.6, 12, 36);
     const to = Math.sign(dz) || 1;
     if (both && Math.abs(dz) > look * 0.8) {
-      let u = clamp(this.bikeU + c.bias * 3.2, -8.4, 8.4);
+      let u = clamp(this.bikeU + c.bias * 3.2, -SHOULDER, SHOULDER);
       // Round whoever is in the way.
       for (const o of this.cars) {
         const far = (o.at.z - c.at.z) * to;
         if (o === c || far < 0 || far > look + 12 || Math.abs(o.u - u) > 2.5) continue;
         u = o.u + (u >= o.u ? 1 : -1) * 2.9;
-        if (Math.abs(u) > 9) u = o.u - Math.sign(u) * 2.9;
+        if (Math.abs(u) > SHOULDER + 0.4) u = o.u - Math.sign(u) * 2.9;
       }
       roadPoint(this.road, c.at.z + to * look, u, goal);
     } else goal.copy(b.pos).addScaledVector(b.vel, clamp(d / 60, 0.1, 0.8));
     let turn = wrap(Math.atan2(-(goal.x - c.at.x), -(goal.z - c.at.z)) - c.yaw);
     const facing = Math.cos(wrap(Math.atan2(-dx, -dz) - c.yaw));
-    let want = clamp(b.speed + clamp((d - 9) * 0.42, -4, 24), 13, 86);
+    let want = clamp(b.speed + clamp((d - 9) * 0.42, -4, 24), 13, this.top);
     // Beside the bike it closes in and leans on it.
     if (d < 9 && c.v > 9) want = b.speed + (facing > 0 ? 3 : -5);
     want *= 1 - Math.min(0.72, Math.abs(turn) * 0.62);
@@ -654,6 +683,8 @@ export class Streets {
       const was = c.vel.length();
       this.meet(c, o);
       if (c.vel.length() < was - 1) c.v *= clamp(c.vel.length() / Math.max(1, was), 0.55, 1);
+      // Too much for it.
+      if (was - c.vel.length() > 12) return this.finish(c);
     }
     c.stuck = Math.abs(c.v) < 3.5 && c.back <= 0 && d > 12 ? c.stuck + dt : 0;
     if (c.stuck > 1.6) {
@@ -672,7 +703,7 @@ export class Streets {
   public rejoin(c: Car): void {
     const go = Math.cos(this.bike.yaw) > 0 ? -1 : 1;
     c.z = this.bikeZ - go * rand(130, 180);
-    c.u = -go * (Math.random() < 0.5 ? INNER : OUTER);
+    c.u = -go * LANES[Math.floor(Math.random() * 3)];
     c.way = go as 1 | -1;
     c.v = Math.max(20, this.bikeV);
     c.lost = c.stuck = c.back = 0;
@@ -700,34 +731,6 @@ export class Streets {
     return null;
   }
 
-  /** The first car a shot meets on its way. */
-  public strike(from: V3, dir: V3, far: number): Car | null {
-    let [best, hit] = [far, null as Car | null];
-    for (const c of this.cars) {
-      const d = this.d.subVectors(c.at, from);
-      const near = d.dot(dir);
-      if (near < -6 || near > far + 6 || d.lengthSq() - near * near > 40) continue;
-      const k = this.kinds[c.kind];
-      const [sy, cy] = [Math.sin(c.yaw), Math.cos(c.yaw)];
-      // Into the car's own frame, then the three pairs of walls.
-      const o = [-d.x * cy + d.z * sy, -d.y - k.h / 2, -d.x * -sy - d.z * -cy];
-      const v = [dir.x * cy - dir.z * sy, dir.y, dir.x * -sy + dir.z * -cy];
-      const half = [k.w + 0.2, k.h / 2 + 0.2, k.l + 0.2];
-      let [t0, t1] = [0, best];
-      for (let i = 0; i < 3 && t0 <= t1; i += 1) {
-        if (Math.abs(v[i]) < 1e-6) {
-          if (Math.abs(o[i]) > half[i]) t1 = -1;
-          continue;
-        }
-        const [a, b] = [(-half[i] - o[i]) / v[i], (half[i] - o[i]) / v[i]];
-        t0 = Math.max(t0, Math.min(a, b));
-        t1 = Math.min(t1, Math.max(a, b));
-      }
-      if (t0 <= t1) [best, hit] = [t0, c];
-    }
-    return hit;
-  }
-
   /* --------------------------------- Picture -------------------------------- */
 
   public draw(): void {
@@ -740,7 +743,7 @@ export class Streets {
       if (i >= row.instanceMatrix.count) continue;
       row.setMatrixAt(i, this.matrix(c));
       (row.geometry.getAttribute("aPaint") as THREE.InstancedBufferAttribute).setXYZ(i, c.paint.r, c.paint.g, c.paint.b);
-      (row.geometry.getAttribute("aLive") as THREE.InstancedBufferAttribute).setXYZW(i, c.brake, c.blink === -1 || c.blink === 2 ? 1 : 0, c.blink > 0 ? 1 : 0, c.kind === HUNTER ? 1 : 0);
+      (row.geometry.getAttribute("aLive") as THREE.InstancedBufferAttribute).setXYZW(i, c.brake, c.blink === -1 || c.blink === 2 ? 1 : 0, c.blink > 0 ? 1 : 0, c.kind === PATROL ? 1 : 0);
       if (Math.abs(c.at.y - ROAD_Y) > 1.2 || Math.abs(c.u) > DECK || shades >= this.shades.instanceMatrix.count) continue;
       const k = this.kinds[c.kind];
       this.shades.setMatrixAt(shades, this.m.compose(this.p.set(c.at.x, ROAD_Y + 0.03, c.at.z), this.q.setFromEuler(this.e.set(0, c.yaw, 0)), this.one));
@@ -751,6 +754,13 @@ export class Streets {
       o.instanceMatrix.needsUpdate = true;
       for (const a of ["aPaint", "aLive"]) o.geometry.getAttribute(a).needsUpdate = true;
     });
+    for (const x of this.extras) {
+      if (shades >= this.shades.instanceMatrix.count) break;
+      const up = x.at.y - ROAD_Y;
+      if (up > 1.2 || up < -0.5) continue;
+      this.shades.setMatrixAt(shades, this.m.compose(this.p.set(x.at.x, ROAD_Y + 0.03, x.at.z), this.q.setFromEuler(this.e.set(0, x.yaw, 0)), this.one));
+      car.setXYZW(shades++, x.w, x.l, x.brake, 1 - clamp(up / 1.2, 0, 1));
+    }
     this.shades.count = shades;
     this.shades.instanceMatrix.needsUpdate = car.needsUpdate = true;
   }
@@ -759,11 +769,11 @@ export class Streets {
   public shine(to: Lights, eye: V3, lamps: number, time: number): void {
     for (const c of this.cars) {
       const far = c.at.distanceTo(eye);
-      if (far > (c.kind === HUNTER ? 220 : 130)) continue;
+      if (far > (c.kind === PATROL ? 220 : 130)) continue;
       const k = this.kinds[c.kind];
       const [fx, fz] = [-Math.sin(c.yaw), -Math.cos(c.yaw)];
       const put = (x: number, y: number, z: number): V3 => this.p.set(c.at.x + Math.cos(c.yaw) * x + fx * -z, c.at.y + y, c.at.z - Math.sin(c.yaw) * x + fz * -z);
-      if (c.kind === HUNTER) {
+      if (c.kind === PATROL) {
         const red = (time * 2.6) % 1 < 0.5;
         to.add(put(red ? -0.3 : 0.3, 1.9, 0.35), red ? "#ff1a12" : "#1c4dff", (time * 15) % 1 > 0.3 ? 26 : 4, 34, eye, undefined, -1, 1, 1.4);
       }

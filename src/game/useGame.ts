@@ -6,11 +6,12 @@ import type { EndingId } from "./story";
 import type { MetaState, PlanPerk, UpgradeKey } from "./types";
 import type { Settings } from "../battle/room";
 import type { Item } from "../battle/rules";
+import type { Race, Skill } from "../race/career";
 import { album } from "./album";
 import { CRAZY } from "./edition";
 import { loading } from "./loading";
 import { TRIALS } from "../components/rehearsal";
-import { menuMusic } from "./music";
+import { menuMusic, raceMusic } from "./music";
 import { portal, store } from "./portal";
 import { breathe } from "../game3d/ahead";
 import { detail } from "../game3d/detail";
@@ -278,6 +279,11 @@ export interface GameActions {
   battleFlares: () => void;
   battleNext: () => void;
   battleList: (open: boolean) => void;
+  /** Motorbikes race. Once the lights are out, `raceRide` begins another one, and `raceAgain` the same. */
+  raceStart: (race: Race, skill: Skill) => void;
+  raceRide: (race: Race) => void;
+  raceAgain: () => void;
+  raceFocus: () => void;
 }
 
 export interface GameController {
@@ -313,6 +319,9 @@ export interface GameController {
   plan: PlanPerk[];
   togglePlan: (perk: PlanPerk) => void;
   actions: GameActions;
+  /** The list of races is open. */
+  races: boolean;
+  setRaces: (open: boolean) => void;
   toggleSound: () => void;
   setJet: (jet: number) => void;
   setColor: (color: number) => void;
@@ -361,6 +370,30 @@ export function useGame(): GameController {
   }, []);
   const retryRef = useRef(retry);
 
+  const [races, setRaces] = useState(false);
+  const raced = useRef<readonly [Race, Skill] | null>(null);
+  const race = useCallback((plan: Race, skill: Skill, rest: boolean) => {
+    const go = (): void => {
+      raced.current = [plan, skill];
+      setRaces(false);
+      if (engineRef.current instanceof Flight3D) engineRef.current.startRace(plan, skill);
+    };
+    if (!rest) return go();
+    setResting(true);
+    portal.rest(
+      () => {
+        setResting(false);
+        go();
+      },
+      () => engineRef.current?.pause(),
+    );
+  }, []);
+
+  const won = Boolean(hud.race?.result?.won);
+  useEffect(() => {
+    if (won) portal.cheer();
+  }, [won]);
+
   useEffect(() => portal.listen(setQuiet), []);
   useEffect(() => portal.play(phase === "playing"), [phase]);
   const bosses = useRef(0);
@@ -387,6 +420,10 @@ export function useGame(): GameController {
         onStory: handleStory,
         onRetry: CRAZY ? () => retryRef.current() : undefined,
         onEnding: (info) => setEndingInfo(info),
+        onRace: (again) => {
+          if (again && raced.current) race(...raced.current, false);
+          else setRaces(true);
+        },
         onCam: (mode) => {
           camRef.current = mode;
           setCamModeState(mode);
@@ -427,7 +464,7 @@ export function useGame(): GameController {
       engineRef.current = null;
       game.destroy();
     };
-  }, [handleStory]);
+  }, [handleStory, race]);
 
   useEffect(() => {
     engineRef.current?.setSoundEnabled(audible);
@@ -444,6 +481,24 @@ export function useGame(): GameController {
     document.addEventListener("visibilitychange", update);
     return () => document.removeEventListener("visibilitychange", update);
   }, [audible, phase]);
+
+  // Races have a song of their own. It is written while the player still looks at the list.
+  const racing = Boolean(hud.race) && phase === "playing";
+  const slow = Boolean(hud.race?.focused);
+  useEffect(() => {
+    if (races && audible) void raceMusic.ready();
+  }, [races, audible]);
+  useEffect(() => {
+    const update = (): void => {
+      const on = audible && racing && !document.hidden;
+      if (on) void raceMusic.ready();
+      raceMusic.set(on);
+    };
+    update();
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, [audible, racing]);
+  useEffect(() => raceMusic.pace(slow ? 0.72 : 1), [slow]);
 
   // Push hangar changes to the running game and remember the pick.
   useEffect(() => {
@@ -556,6 +611,10 @@ export function useGame(): GameController {
       battleFlares: () => flight((game) => game.battleFlares()),
       battleNext: () => flight((game) => game.battleNext()),
       battleList: (open: boolean) => flight((game) => game.battleList(open)),
+      raceStart: (plan: Race, skill: Skill) => race(plan, skill, false),
+      raceRide: (plan: Race) => race(plan, raced.current?.[1] ?? 0, CRAZY),
+      raceAgain: () => raced.current && race(...raced.current, CRAZY),
+      raceFocus: () => flight((game) => game.raceFocus()),
       turnJet: (dx: number, dy: number) => flight((game) => game.turnShowcase(dx, dy)),
       throttle: (v: number) => flight((game) => game.setThrottle(v)),
       pickMissile: (i: number) => flight((game) => game.pickMissile(i)),
@@ -570,7 +629,7 @@ export function useGame(): GameController {
       thunder: () => engineRef.current?.triggerThunder(),
       chooseEnding: (choice: EndingId) => engineRef.current?.chooseEnding(choice),
     };
-  }, []);
+  }, [race]);
 
   const toggleSound = useCallback(() => {
     const next = !soundOn;
@@ -641,5 +700,5 @@ export function useGame(): GameController {
     setShip((prev) => ({ ...prev, color: clampIndex(color, PAINTS) }));
   }, []);
 
-  return { canvasRef, trial, sketch, pictures, hud, phase, soundOn, quiet, resting, retry, ship, storyMax, endingInfo, endings, camMode, cycleCam, meta, buyUpgrade, plan, togglePlan, actions, toggleSound, setJet, setColor };
+  return { canvasRef, trial, sketch, pictures, hud, phase, soundOn, quiet, resting, retry, ship, storyMax, endingInfo, endings, camMode, cycleCam, meta, buyUpgrade, plan, togglePlan, actions, races, setRaces, toggleSound, setJet, setColor };
 }

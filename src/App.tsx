@@ -21,6 +21,7 @@ import {
   WeaponButtons,
 } from "./components/ui";
 import { BattleList, BattleLoading, BattleLobby, BattleLost, BattleOver, BattlePause, BattleShop, BattleStatus, usualJet, type BattleChoice } from "./components/battle";
+import { raceAfter, RaceLoading, RaceLobby, RaceOver, RacePause, RaceStatus } from "./components/race";
 import { CockpitPanels } from "./components/cockpit";
 import { useFriends } from "./components/friends";
 import { Rehearsal } from "./components/rehearsal";
@@ -73,7 +74,7 @@ function ScreenIcon({ full }: { full: boolean }): React.ReactNode {
 }
 
 export default function App() {
-  const { canvasRef, trial, sketch, pictures, hud, phase, soundOn, ship, storyMax, endingInfo, endings, camMode, cycleCam, meta, buyUpgrade, plan, togglePlan, actions, quiet, resting, retry, toggleSound, setJet, setColor } = useGame();
+  const { canvasRef, trial, sketch, pictures, hud, phase, soundOn, ship, storyMax, endingInfo, endings, camMode, cycleCam, meta, buyUpgrade, plan, togglePlan, actions, quiet, resting, retry, races, setRaces, toggleSound, setJet, setColor } = useGame();
   const [storyOpen, setStoryOpen] = useState(false);
   const [upgradesOpen, setUpgradesOpen] = useState(false);
   const [battleOpen, setBattleOpen] = useState(false);
@@ -85,10 +86,11 @@ export default function App() {
   const portrait = usePortrait();
   useRightDevice(phase === "menu");
   const battle = phase === "menu" ? undefined : hud.battle;
+  const race = phase === "menu" ? undefined : hud.race;
   const now = useRef({ phase, trial, inRoom: false });
   /** What is driven now: a battle is always flown in a jet. */
   const kind = battle ? "jet" : craftKind(ship.jet);
-  const pad = touch && phase === "playing" && Boolean(hud.rack);
+  const pad = touch && phase === "playing" && Boolean(hud.rack) && race?.stage !== "over";
   /** Only where the page can't turn itself (sideways.ts): phones held upright are asked to turn once; whoever wants to play upright may. */
   const [uprightOk, setUprightOk] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -143,7 +145,7 @@ export default function App() {
   // While a pop-up is open the keyboard belongs to it: Escape closes it, and
   // nothing reaches the game underneath.
   useEffect(() => {
-    if (!storyOpen && !upgradesOpen && !battleOpen) return;
+    if (!storyOpen && !upgradesOpen && !battleOpen && !races) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Tab") return;
       if ((event.key === "Enter" || event.key === " ") && document.activeElement instanceof HTMLButtonElement) return;
@@ -155,10 +157,11 @@ export default function App() {
       setStoryOpen(false);
       setUpgradesOpen(false);
       setBattleOpen(false);
+      setRaces(false);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [storyOpen, upgradesOpen, battleOpen]);
+  }, [storyOpen, upgradesOpen, battleOpen, races, setRaces]);
 
   const closeStory = () => setStoryOpen(false);
   const startRun = () => {
@@ -213,6 +216,12 @@ export default function App() {
     actions.toMenu();
   };
 
+  const allRaces = () => {
+    actions.toMenu();
+    setRaces(true);
+  };
+  const nextRace = race?.result ? raceAfter(race.id) : null;
+
   const resumeRun = () => {
     actions.resume();
     if (touch) goWide();
@@ -225,7 +234,7 @@ export default function App() {
           ref={canvasRef}
           className="absolute inset-0 h-full w-full touch-none select-none"
           role="application"
-          aria-label="3D flight playfield. Move the mouse to fly and aim, hold the left button to fire and charge, release to launch a power missile, right-click an enemy to lock it, and use the wheel for speed. Keys 1 to 5 choose a missile, F or the middle button fires it. Or use WASD or the arrow keys to bank and climb, Shift for nitro, X to brake, Z to jump with a boat, a jet ski or a motorbike, C for the cockpit view, J for the next weather, T for the auto pilot, Y for auto shot, H for night vision in the cockpit, hold Space to fire and charge, release to launch it, M N B V for specials, and press P or Escape to pause. On a touch screen, the left thumb steers with the stick and the right thumb holds Fire; let go of a full Fire button for the power missile."
+          aria-label="3D flight playfield. Move the mouse to fly and aim, hold the left button to fire and charge, release to launch a power missile, right-click an enemy to lock it, and use the wheel for speed. Keys 1 to 5 choose a missile, F or the middle button fires it. Or use WASD or the arrow keys to bank and climb, Shift for nitro, X to brake, Z to jump with a boat, a jet ski or a motorbike, C for the cockpit view, J for the next weather, T for the auto pilot, Y for auto shot, H for night vision in the cockpit, hold Space to fire and charge, release to launch it, M N B V for specials, and press P or Escape to pause. On a motorbike you race: A and D steer, W is gas, S brakes, Shift is nitro, Space slows time down, R brings you back to the road. On a touch screen, the left thumb steers with the stick and the right thumb holds Fire; let go of a full Fire button for the power missile."
         />
 
         <div className="screen-fx" aria-hidden="true" />
@@ -233,7 +242,7 @@ export default function App() {
         {/* Floating top bar: branding, flight status and controls. */}
         <header className={`pointer-events-none absolute inset-x-0 top-0 z-40 ${phase === "menu" ? "" : "is-flying"}`}>
           <div className="topbar mx-auto flex h-11 w-full max-w-[1760px] items-center justify-between gap-3 px-3 sm:h-12 sm:px-5 lg:px-7">
-            <div className={`pad-off flex min-w-0 items-center gap-2.5 ${phase === "menu" ? "invisible" : ""}`}>
+            <div className={`pad-off flex min-w-0 items-center gap-2.5 ${phase === "menu" || race ? "invisible" : ""}`}>
               <LogoMark className="h-6 w-6 shrink-0 text-cyber-lime sm:h-7 sm:w-7" />
               <span className="font-display text-[13px] leading-none font-bold tracking-[0.18em] text-ink uppercase sm:text-[15px]">
                 {TITLE}
@@ -244,7 +253,7 @@ export default function App() {
             </div>
 
             <div
-              className={`${battle ? "!hidden" : ""} pad-off pointer-events-none absolute top-1/2 left-1/2 hidden -translate-x-1/2 -translate-y-1/2 items-center gap-2 font-mono text-[9.5px] tracking-[0.22em] text-white/45 uppercase md:in-[.is-flying]:flex`}
+              className={`${battle || race ? "!hidden" : ""} pad-off pointer-events-none absolute top-1/2 left-1/2 hidden -translate-x-1/2 -translate-y-1/2 items-center gap-2 font-mono text-[9.5px] tracking-[0.22em] text-white/45 uppercase md:in-[.is-flying]:flex`}
               aria-live="polite"
             >
               <span className={`inline-block h-1 w-1 ${status.dot}`} aria-hidden="true" />
@@ -268,7 +277,7 @@ export default function App() {
                   <circle cx="9" cy="12" r="0.8" fill="currentColor" />
                 </svg>
               </button>
-              {phase === "playing" && hud.weather && !battle ? (
+              {phase === "playing" && hud.weather && !battle && !race ? (
                 <button type="button" className="icon-btn" aria-label={`Weather: ${hud.weather}. Press for the next one (J)`} title={`Weather: ${hud.weather} (J)`} onClick={(event) => {
                   event.currentTarget.blur();
                   actions.weather();
@@ -292,7 +301,7 @@ export default function App() {
               >
                 <ScreenIcon full={isFull} />
               </button>}
-              {battle ? null : <button
+              {battle || race ? null : <button
                 type="button"
                 className="pad-off icon-btn"
                 aria-label="Mission log"
@@ -305,7 +314,7 @@ export default function App() {
               >
                 <StoryIcon />
               </button>}
-              {inRun && battle?.stage !== "over" ? (
+              {inRun && battle?.stage !== "over" && race?.stage !== "over" ? (
                 <button
                   type="button"
                   className="icon-btn"
@@ -336,9 +345,9 @@ export default function App() {
           </div>
         </header>
 
-        {inRun && !hud.pit && !battle ? <Hud hud={hud} /> : null}
-        {phase === "playing" && hud.hull <= 1 && battle?.alive !== false ? <div className="danger-vignette" aria-hidden="true" /> : null}
-        {phase === "playing" && !hud.hasFired && !hud.pit && !battle ? <InputHint pad={pad} kind={kind} /> : null}
+        {inRun && !hud.pit && !battle && !race ? <Hud hud={hud} /> : null}
+        {phase === "playing" && !race && hud.hull <= 1 && battle?.alive !== false ? <div className="danger-vignette" aria-hidden="true" /> : null}
+        {phase === "playing" && !hud.hasFired && !hud.pit && !battle && !race ? <InputHint pad={pad} kind={kind} /> : null}
         {phase === "playing" && hud.pit && !battle ? <CockpitPanels hud={hud} actions={actions} pad={pad} /> : null}
         {/* In a battle they are there from the start, out of sight while the shop is open: building them as the fight begins would stop the picture. */}
         {pad && battle?.stage !== "over" ? <div className={battle?.stage === "buy" ? "is-away" : "contents"}><TouchPad hud={hud} actions={actions} kind={kind} /></div> : null}
@@ -352,15 +361,17 @@ export default function App() {
             {battle.listed ? <BattleList b={battle} touch={touch} onClose={() => actions.battleList(false)} /> : null}
           </>
         ) : null}
-        {phase === "playing" && !hud.pit && !battle ? (
+        {/* Drawn behind the loading card already: the browser stops for a moment the first time, and that would show in the countdown. */}
+        {race && race.stage !== "over" ? <RaceStatus r={race.stage === "load" ? { ...race, stage: "count", count: 3 } : race} touch={touch} /> : null}
+        {phase === "playing" && !hud.pit && !battle && !race ? (
           <>
-            {kind === "bike" ? null : <Radar hud={hud} />}
+            <Radar hud={hud} />
             {pad ? null : <WeaponButtons hud={hud} onScatter={actions.scatter} onNova={actions.nova} onBarrage={actions.barrage} onThunder={actions.thunder} />}
             {hud.rack ? <MissileMenu rack={hud.rack} onPick={actions.pickMissile} onFire={pad ? undefined : actions.fireMissile} /> : null}
             {pad ? null : <ThrottleButtons onThrottle={actions.throttle} />}
           </>
         ) : null}
-        {phase === "playing" && hud.comms && !hud.rack?.watching && !battle ? <CommsToast comms={hud.comms} inside={Boolean(hud.pit)} /> : null}
+        {phase === "playing" && hud.comms && !hud.rack?.watching && !battle && !race ? <CommsToast comms={hud.comms} inside={Boolean(hud.pit)} /> : null}
 
         {phase === "menu" ? (
           <StartOverlay
@@ -381,6 +392,13 @@ export default function App() {
           />
         ) : null}
         {battleOpen && phase === "menu" ? <BattleLobby jet={ship.jet} touch={touch} pictures={pictures} friends={friends} withFriends={inRoom || Boolean(friends?.note) || Boolean(friends?.calling)} onStart={startBattle} onClose={() => { if (friends?.calling) friends.leave(); setBattleOpen(false); }} /> : null}
+        {races && phase === "menu" ? (
+          <RaceLobby bike={ship.jet} picture={pictures[ship.jet]} touch={touch} onClose={() => setRaces(false)} onStart={(plan, skill) => {
+            actions.raceStart(plan, skill);
+            if (touch) goWide();
+          }} />
+        ) : null}
+        {race?.stage === "load" ? <RaceLoading r={race} /> : null}
         {battle?.loading ? <BattleLoading b={battle} /> : null}
         {battle?.lost && battle.stage !== "over" ? <BattleLost /> : null}
         {asking && phase === "paused" ? (
@@ -391,6 +409,10 @@ export default function App() {
               actions.resume();
             }}
           />
+        ) : race?.stage === "over" ? (
+          <RaceOver r={race} touch={touch} onNext={nextRace && race.result?.won ? () => actions.raceRide(nextRace) : undefined} onAgain={actions.raceAgain} onList={allRaces} />
+        ) : race && paused ? (
+          <RacePause r={race} touch={touch} onResume={resumeRun} onAgain={actions.raceAgain} onLeave={allRaces} />
         ) : battle?.stage === "over" ? (
           <BattleOver
             b={battle}

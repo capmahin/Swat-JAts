@@ -9,7 +9,7 @@ import { detail } from "./detail";
 import { facade, SIGNS, signTone, WALL } from "./facade";
 import { lit } from "./lights";
 import type { Bump } from "./riding";
-import { DECK, ROAD_Y, roadIndex, roadPlace, roadPoint, roadSlope, tint } from "./roads";
+import { DECK, ROAD_Y, roadIndex, roadPlace, roadPoint, roadSlope, tint, VERGE } from "./roads";
 import { groundHeight } from "./terrain";
 import { hash2, valueNoise } from "./textures";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -20,7 +20,7 @@ const LONG = 100;
 /** How many stretches are standing ahead and behind. */
 const AHEAD = detail.phone ? 5 : 9;
 /** Where houses begin, measured from the middle of the road, and height of the pavement. */
-const FRONT = 15.6;
+const FRONT = VERGE + 0.1;
 const KERB = ROAD_Y + 0.16;
 /** Land this far from a street belongs to the town: no trees, no rocks. */
 export const TOWN_WIDE = 84;
@@ -42,8 +42,8 @@ export const cleared = (x: number, z: number): boolean => {
 };
 
 const onLand = (k: number, z: number): boolean => {
-  const p = roadPoint(k, z, 26, new V3());
-  const q = roadPoint(k, z, -26, new V3());
+  const p = roadPoint(k, z, 30, new V3());
+  const q = roadPoint(k, z, -30, new V3());
   return groundHeight(p.x, p.z) > 9 && groundHeight(q.x, q.z) > 9;
 };
 
@@ -619,10 +619,10 @@ export class Town {
         return [p.x, y, -p.z];
       };
       const low = (z: number): number => {
-        roadPoint(k, z, 15.5 * side, q);
+        roadPoint(k, z, VERGE * side, q);
         return Math.min(ROAD_Y - 0.1, groundHeight(q.x, q.z)) - 0.25;
       };
-      const [y, w] = paved ? [KERB, FRONT + 0.3] : [ROAD_Y - 0.02, 15.5];
+      const [y, w] = paved ? [KERB, FRONT + 0.3] : [ROAD_Y - 0.02, VERGE];
       const ends = paved ? [KERB, KERB] : [low(za), low(zb)];
       const kind = paved ? WALL.paving : WALL.roof;
       const tone = paved ? "#8d8b86" : "#6f675b";
@@ -638,7 +638,7 @@ export class Town {
 
   private ramp(m: Mason, k: number, z: number, side: 1 | -1, props: Prop[], ramps: Ramp[]): void {
     const [long, half, high] = [8.5, 1.35, 1.9];
-    const u = side * 8.85;
+    const u = side * (DECK - 1.75);
     const p = roadPoint(k, z, u, new V3());
     const s = roadSlope(k, z);
     const l = 1 / Math.hypot(1, s);
@@ -684,17 +684,6 @@ export class Town {
       return ROAD_Y + 0.02 + rise(t) * r.high;
     }
     return a > DECK && urban(k, z) > 0.25 && this.stretches.size > 0 && groundHeight(x, z) > 9 ? KERB : null;
-  }
-
-  /** The next ramp ahead on this side of the road, for a rider who wants to jump. */
-  public nextRamp(z: number, way: number, far: number): V3 | null {
-    let best: V3 | null = null;
-    let near = far;
-    for (const s of this.stretches.values()) for (const r of s.ramps) {
-      const d = (r.z - z) * way;
-      if (r.dz * way > 0 && d > 0 && d < near) [best, near] = [new V3(r.x, ROAD_Y, r.z), d];
-    }
-    return best;
   }
 
   public touch(x: number, z: number, y: number, r: number): Bump | null {

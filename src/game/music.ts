@@ -1,33 +1,62 @@
 /**
- * Menu music: "Night Claw", an original fast rock theme, played by code. It is
- * rendered once into a loop: drums, bass, two rhythm guitars and a lead.
- * A file called menu-song.mp3 next to index.html is played instead, if there is one.
+ * Two original songs, played by code: "Night Claw", a fast rock theme for the menu, and "Redline" for the
+ * street races. Each is rendered once into a loop: drums, bass, two rhythm guitars and a lead.
+ * A file called menu-song.mp3 next to index.html is played in the menu instead, if there is one.
  */
 import { CRAZY } from "./edition";
 
-const BPM = 168;
-const STEP = 60 / BPM / 4;
 const BARS = 24;
-const LEVEL = 0.34;
 const RATE = 44100;
 
 const hz = (midi: number): number => 440 * 2 ** ((midi - 69) / 12);
 
 type Note = readonly [midi: number, steps: number];
-/** Root of each bar's power chord. Riff, tune, solo: eight bars each. */
-const ROOTS = [40, 40, 43, 45, 40, 40, 36, 38, 40, 36, 43, 38, 40, 36, 45, 47, 40, 38, 36, 47, 40, 38, 36, 47];
-/** x: muted chug, X: ringing chord, one character per sixteenth. */
-const CHUGS = ["x.xxx.xxX...xxX.", "X.......x.xxX...", "x.xxX.xxx.xxX.X."];
-const TUNE: readonly Note[] = [
-  [71, 4], [76, 4], [74, 2], [76, 2], [79, 4], [76, 6], [74, 2], [72, 4], [71, 4], [74, 4], [79, 4], [78, 2], [79, 2], [81, 4], [78, 8], [74, 4], [78, 4],
-  [79, 4], [76, 4], [83, 6], [81, 2], [79, 4], [81, 2], [79, 2], [76, 8], [72, 4], [76, 4], [81, 6], [79, 2], [78, 8], [75, 4], [78, 4],
-];
-const SOLO: readonly Note[] = [
-  [76, 2], [71, 2], [76, 2], [79, 2], [78, 2], [76, 2], [83, 4], [81, 2], [78, 2], [74, 2], [78, 2], [81, 4], [78, 4],
-  [79, 2], [76, 2], [72, 2], [76, 2], [79, 2], [81, 2], [79, 4], [78, 4], [75, 4], [71, 8],
-  [83, 2], [79, 2], [76, 2], [79, 2], [83, 2], [84, 2], [86, 4], [86, 6], [84, 2], [83, 2], [81, 2], [78, 4],
-  [79, 1], [81, 1], [79, 2], [76, 4], [84, 6], [83, 2], [83, 4], [78, 4], [75, 2], [78, 2], [83, 4],
-];
+/** Riff, tune and solo: eight bars each. */
+interface Song {
+  bpm: number;
+  /** Root of each bar's power chord. */
+  roots: readonly number[];
+  /** One character per sixteenth, for each part. x: muted chug, X: ringing chord. */
+  chugs: readonly string[];
+  kicks: readonly string[];
+  /** A synthesizer under everything: steps above the root, or null for a rest. */
+  pulse?: readonly (number | null)[];
+  tune: readonly Note[];
+  solo: readonly Note[];
+}
+const NIGHT_CLAW: Song = {
+  bpm: 168,
+  roots: [40, 40, 43, 45, 40, 40, 36, 38, 40, 36, 43, 38, 40, 36, 45, 47, 40, 38, 36, 47, 40, 38, 36, 47],
+  chugs: ["x.xxx.xxX...xxX.", "X.......x.xxX...", "x.xxX.xxx.xxX.X."],
+  kicks: ["x.....x.x..x....", "x.....x.x..x....", "x...x...x...x..."],
+  tune: [
+    [71, 4], [76, 4], [74, 2], [76, 2], [79, 4], [76, 6], [74, 2], [72, 4], [71, 4], [74, 4], [79, 4], [78, 2], [79, 2], [81, 4], [78, 8], [74, 4], [78, 4],
+    [79, 4], [76, 4], [83, 6], [81, 2], [79, 4], [81, 2], [79, 2], [76, 8], [72, 4], [76, 4], [81, 6], [79, 2], [78, 8], [75, 4], [78, 4],
+  ],
+  solo: [
+    [76, 2], [71, 2], [76, 2], [79, 2], [78, 2], [76, 2], [83, 4], [81, 2], [78, 2], [74, 2], [78, 2], [81, 4], [78, 4],
+    [79, 2], [76, 2], [72, 2], [76, 2], [79, 2], [81, 2], [79, 4], [78, 4], [75, 4], [71, 8],
+    [83, 2], [79, 2], [76, 2], [79, 2], [83, 2], [84, 2], [86, 4], [86, 6], [84, 2], [83, 2], [81, 2], [78, 4],
+    [79, 1], [81, 1], [79, 2], [76, 4], [84, 6], [83, 2], [83, 4], [78, 4], [75, 2], [78, 2], [83, 4],
+  ],
+};
+const REDLINE: Song = {
+  bpm: 142,
+  roots: [40, 40, 40, 41, 40, 40, 43, 41, 36, 38, 40, 40, 36, 38, 43, 41, 40, 40, 43, 45, 36, 36, 41, 47],
+  chugs: ["x..x..x.X.....x.", "X.....x.X.....x.", "xxx.xxx.X...xxX."],
+  kicks: ["x..x..x...x.....", "x.....x.x.x.....", "x..x..x.x.x..x.."],
+  pulse: [0, null, 12, 0, 0, 7, null, 12, 0, 0, 10, null, 12, 7, 3, 0],
+  tune: [
+    [71, 6], [67, 2], [69, 4], [71, 4], [74, 6], [72, 2], [71, 8], [67, 4], [69, 4], [71, 2], [74, 6], [76, 12], [74, 4],
+    [79, 6], [78, 2], [76, 4], [74, 4], [76, 4], [74, 2], [71, 10], [74, 4], [71, 4], [67, 4], [71, 4], [69, 4], [65, 4], [64, 8],
+  ],
+  solo: [
+    [64, 1], [67, 1], [71, 1], [76, 1], [64, 1], [67, 1], [71, 1], [76, 1], [79, 4], [78, 4], [76, 2], [74, 2], [71, 4], [74, 2], [76, 2], [71, 4],
+    [79, 2], [83, 2], [81, 2], [79, 2], [78, 4], [74, 4], [81, 3], [79, 3], [76, 2], [78, 8],
+    [84, 4], [83, 2], [79, 2], [76, 4], [72, 4], [79, 2], [78, 2], [76, 2], [72, 2], [76, 8],
+    [77, 4], [76, 2], [77, 2], [81, 4], [77, 4], [83, 3], [81, 3], [78, 2], [75, 4], [71, 4],
+  ],
+};
 
 /** A third above, inside E minor (with the D sharp the B chord needs). */
 function third(midi: number): number {
@@ -57,8 +86,17 @@ function filter(ctx: BaseAudioContext, type: BiquadFilterType, freq: number, q =
   return f;
 }
 
+/** Long sums in small portions, so that no picture comes late because of them. */
+async function slices(n: number, work: (from: number, to: number) => void): Promise<void> {
+  for (let i = 0; i < n; i += 300000) {
+    work(i, Math.min(n, i + 300000));
+    await new Promise((r) => window.setTimeout(r, 0));
+  }
+}
+
 /** Plays the whole song into a buffer. The tail wraps to the start, so the loop has no gap. */
-async function compose(): Promise<AudioBuffer> {
+async function compose({ bpm, roots, chugs, kicks, pulse, tune, solo }: Song): Promise<AudioBuffer> {
+  const STEP = 60 / bpm / 4;
   const length = BARS * 16 * STEP;
   const tail = 1.5;
   const ctx = new OfflineAudioContext(2, Math.ceil((length + tail) * RATE), RATE);
@@ -112,6 +150,7 @@ async function compose(): Promise<AudioBuffer> {
   const left = amp(-0.75);
   const right = amp(0.75);
   const bass = chain(out, 0.42, drive(ctx, 2.2), filter(ctx, "lowpass", 900));
+  const synth = pulse ? chain(out, 0.17, filter(ctx, "lowpass", 1500, 5), drive(ctx, 2)) : null;
   const leadOut = ctx.createGain();
   leadOut.connect(out);
   const echo = ctx.createDelay(1);
@@ -149,8 +188,8 @@ async function compose(): Promise<AudioBuffer> {
   const playBar = (bar: number): void => {
     const part = Math.floor(bar / 8);
     const at = (s: number): number => (bar * 16 + s) * STEP;
-    const chug = CHUGS[part];
-    const root = ROOTS[bar];
+    const chug = chugs[part];
+    const root = roots[bar];
     const fill = bar % 8 === 7;
     for (let s = 0; s < 16; s += 1) {
       const c = chug[s];
@@ -168,9 +207,14 @@ async function compose(): Promise<AudioBuffer> {
         const g = env(bass, at(s), STEP * 1.5, 0.5, 0.05);
         osc(g, "sawtooth", hz(root - 12 + (s === 14 && !fill ? 12 : 0)), at(s), at(s) + STEP * 2.4);
       }
+      const high = pulse?.[s];
+      if (synth && high != null) {
+        const g = env(synth, at(s), STEP * 0.6, s % 4 === 0 ? 0.5 : 0.34, 0.06);
+        osc(g, "square", hz(root + high), at(s), at(s) + STEP * 1.6, 5);
+        osc(g, "sawtooth", hz(root + 12 + high), at(s), at(s) + STEP * 1.6, -5);
+      }
       // Drums: a driving beat, busier in the solo, with a roll into every new part.
-      const kick = part === 2 ? s % 4 !== 2 && s % 2 === 0 : s === 0 || s === 6 || s === 8 || s === 11;
-      if (kick && !(fill && s >= 8)) {
+      if (kicks[part][s] === "x" && !(fill && s >= 8)) {
         thump(at(s), 150, 46, 0.2, 0.95);
         hit(at(s), 0.012, 0.3, "highpass", 2500);
       }
@@ -219,13 +263,13 @@ async function compose(): Promise<AudioBuffer> {
       s += len;
     }
   };
-  sing(TUNE, 8, (m) => m, 0.3);
-  sing(SOLO, 16, (m) => m, 0.26);
+  sing(tune, 8, (m) => m, 0.3);
+  sing(solo, 16, (m) => m, 0.26);
 
   // The second guitar has its own amplifier: two notes through one would growl.
   const twin = chain(leadOut, 0.17, filter(ctx, "highpass", 250), drive(ctx, 5), filter(ctx, "lowpass", 4600));
   let s = 16 * 16;
-  for (const [m, len] of SOLO) {
+  for (const [m, len] of solo) {
     const from = s;
     plan(from, () => osc(env(twin, from * STEP, len * STEP * 0.92, 0.26, 0.05), "sawtooth", hz(third(m)), from * STEP, (from + len) * STEP + 0.08, 4));
     s += len;
@@ -248,21 +292,29 @@ async function compose(): Promise<AudioBuffer> {
     const b = loop.getChannelData(ch);
     b.set(a.subarray(0, n));
     for (let i = n; i < a.length; i += 1) b[i - n] += a[i];
-    for (const v of b) peak = Math.max(peak, Math.abs(v));
+    await slices(n, (from, to) => {
+      for (let i = from; i < to; i += 1) peak = Math.max(peak, Math.abs(b[i]));
+    });
   }
   for (let ch = 0; ch < 2; ch += 1) {
     const b = loop.getChannelData(ch);
-    for (let i = 0; i < n; i += 1) b[i] *= 0.92 / peak;
+    await slices(n, (from, to) => {
+      for (let i = from; i < to; i += 1) b[i] *= 0.92 / peak;
+    });
   }
   return loop;
 }
 
-class MenuMusic {
+class Music {
+  /** `named` is a file that may hold a song of the player's own, played instead. */
+  constructor(private readonly of: Song, private readonly level: number, private readonly named: string | null) {}
+
   private ctx: AudioContext | null = null;
   private gain: GainNode | null = null;
   private song: AudioBufferSourceNode | null = null;
   private file: HTMLAudioElement | null = null;
   private wanted = false;
+  private rate = 1;
 
   /** Starts making the song in the background. Resolves to false when the browser waits for a click or a key first. */
   public async ready(): Promise<boolean> {
@@ -285,10 +337,11 @@ class MenuMusic {
     this.gain.connect(ctx.destination);
     this.file = await this.own();
     if (!this.file) {
-      const buffer = await compose();
+      const buffer = await compose(this.of);
       this.song = ctx.createBufferSource();
       this.song.buffer = buffer;
       this.song.loop = true;
+      this.song.playbackRate.value = this.rate;
       this.song.connect(this.gain);
       this.song.start();
     }
@@ -297,7 +350,8 @@ class MenuMusic {
 
   /** The player's own song file, when there is one. */
   private own(): Promise<HTMLAudioElement | null> {
-    if (CRAZY) return Promise.resolve(null);
+    const { named } = this;
+    if (CRAZY || !named) return Promise.resolve(null);
     return new Promise((done) => {
       const a = new Audio();
       a.loop = true;
@@ -305,7 +359,7 @@ class MenuMusic {
       a.oncanplay = () => done(a);
       a.onerror = () => done(null);
       window.setTimeout(() => done(null), 1500);
-      a.src = "./menu-song.mp3";
+      a.src = named;
     });
   }
 
@@ -313,6 +367,12 @@ class MenuMusic {
   public wake(): void {
     void this.ctx?.resume().catch(() => undefined);
     this.set(this.wanted);
+  }
+
+  /** Runs the song slower, like a record held with a finger. */
+  public pace(rate: number): void {
+    this.rate = rate;
+    if (this.song && this.ctx) this.song.playbackRate.setTargetAtTime(rate, this.ctx.currentTime, 0.09);
   }
 
   public set(on: boolean): void {
@@ -326,10 +386,12 @@ class MenuMusic {
     if (on) void this.ctx.resume().catch(() => undefined);
     const t = this.ctx.currentTime;
     this.gain.gain.cancelScheduledValues(t);
-    this.gain.gain.setTargetAtTime(on ? LEVEL : 0, t, on ? 0.08 : 0.25);
+    this.gain.gain.setTargetAtTime(on ? this.level : 0, t, on ? 0.08 : 0.25);
     // Rest once faded out, so it costs nothing during a mission.
     if (!on) window.setTimeout(() => !this.wanted && void this.ctx?.suspend().catch(() => undefined), 1500);
   }
 }
 
-export const menuMusic = new MenuMusic();
+export const menuMusic = new Music(NIGHT_CLAW, 0.34, "./menu-song.mp3");
+/** Quieter: the engines belong to it. */
+export const raceMusic = new Music(REDLINE, 0.2, null);

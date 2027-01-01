@@ -378,6 +378,8 @@ export interface GameCallbacks {
   onSalvage?: (amount: number) => void;
   /** Enter or R on the results screen (3D game). Without it the next run starts at once. */
   onRetry?: () => void;
+  /** A motorbike needs a race: the list of them, or with `again` the same one once more. */
+  onRace?: (again: boolean) => void;
   /** The view was changed from the keyboard (3D game). */
   onCam?: (mode: number) => void;
 }

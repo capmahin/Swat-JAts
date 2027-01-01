@@ -4,7 +4,7 @@
  * ask for, and slides when the ground gives less hold than that.
  */
 import * as THREE from "three";
-import { DECK, ROAD_Y, roadPlace, roadPoint, roadSlope } from "./roads";
+import { DECK, LANES, ROAD_Y, roadBend, roadPlace, roadPoint, roadSlope, VERGE } from "./roads";
 import { groundHeight, SEG, TILE } from "./terrain";
 
 const CELL = TILE / SEG;
@@ -15,8 +15,6 @@ const G = 19;
 const STICK = 62;
 /** Half the distance between the wheels. */
 const BASE = 0.72;
-/** The road's edge runs out into the land over this width. */
-export const VERGE = 15.5;
 
 const corners = new Map<number, number>();
 function corner(i: number, j: number): number {
@@ -49,7 +47,7 @@ export interface Bump {
   nx: number;
   nz: number;
   deep: number;
-  kind: "tree" | "rock" | "wall" | "car" | "rail" | "post";
+  kind: "tree" | "rock" | "wall" | "car" | "rail" | "post" | "bike";
   vx: number;
   vz: number;
   /** The one that was hit, for whoever keeps it. */
@@ -90,6 +88,8 @@ export interface Reins {
   /** Which lane to hold while it does, or null for the one it is in. */
   lane: number | null;
   wet: number;
+  /** How much of every bend it takes by itself: 1 follows the road with the bars let go, 0 leaves all of it to the rider. */
+  assist: number;
 }
 
 const wrap = (v: number): number => Math.atan2(Math.sin(v), Math.cos(v));
@@ -210,20 +210,26 @@ export class Riding {
   }
 
   /** Steers along the road while the bars are free. */
-  private follow(r: Reins): number {
+  private follow(r: Reins, far: number): number {
     const at = roadPlace(this.pos.x, this.pos.z);
     const way = Math.cos(this.yaw) > 0 ? -1 : 1;
     const along = way < 0 ? Math.atan(at.s) : Math.atan(at.s) + Math.PI;
     const off = wrap(along - this.yaw);
-    if (Math.abs(at.u) > 11 || Math.abs(off) > 0.8 || !r.free || this.surface !== "road") {
+    const on = Math.abs(at.u) <= DECK + 0.4 && this.surface === "road";
+    if (!on || Math.abs(off) > 0.8 || !r.free || r.assist < 1) {
       this.held = false;
-      return r.steer;
+      if (!on || Math.abs(off) > 0.5 || r.assist <= 0) return r.steer;
+      // The lean this bend needs, and the rider's own steering on top of it.
+      const pace = this.speed;
+      const need = Math.atan((roadBend(at.k, this.pos.z + way * pace * 0.22, way) * pace * pace) / 24);
+      const calm = r.free ? clamp(-off * 1.2, -0.3, 0.3) : 0;
+      return clamp(r.steer + (calm - clamp(need / far, -1, 1)) * r.assist, -1, 1);
     }
     if (!this.held) {
       this.held = true;
       // Into the middle of the lane it is in.
       const a = Math.abs(at.u);
-      this.lane = Math.sign(at.u || 1) * (a > 4.2 ? 6.2 : 2.3);
+      this.lane = Math.sign(at.u || 1) * (a > 8.8 ? LANES[2] : a > 4.4 ? LANES[1] : LANES[0]);
     }
     if (r.lane !== null) this.lane = r.lane;
     const v = Math.max(8, this.speed);
@@ -238,7 +244,6 @@ export class Riding {
 
   private step(dt: number, r: Reins): void {
     const feel = this.feel!;
-    const steer = this.air > 0 ? r.steer : this.follow(r);
     const flying = this.air > 0;
     let [sy, cy] = [Math.sin(this.yaw), Math.cos(this.yaw)];
     let v = -this.vel.x * sy - this.vel.z * cy;
@@ -247,6 +252,7 @@ export class Riding {
 
     // Lean comes first, and the turn follows from it.
     const far = feel.lean * clamp(pace / 14, 0.12, 1) * (loose ? 0.72 : 1);
+    const steer = flying ? r.steer : this.follow(r, far);
     this.roll += clamp(-steer * far - this.roll, -feel.flick * dt, feel.flick * dt) * (flying ? 0.35 : 1) * Math.min(1, Math.abs(-steer * far - this.roll) * 6 + 0.25);
     if (!flying) {
       const turn = clamp((24 * Math.tan(this.roll)) / Math.max(pace, 5), -1.75, 1.75) * clamp(pace / 3, 0, 1);
@@ -316,7 +322,7 @@ export class Riding {
         this.vel.y = Math.min(was, 26);
       } else this.pitch += (tilt - (this.pitch - this.nose)) * Math.min(1, dt * 16);
       this.lift = 0;
-      this.noseV += (clamp(gain - (loose ? 17 : 15), 0, 14) * feel.wheelie - this.nose * 11 - this.noseV * 3.4) * dt;
+      this.noseV += (clamp(gain - (loose ? 17 : 15), 0, 14) * feel.wheelie - this.nose * (11 + 80 * Math.max(0, this.nose)) - this.noseV * 3.4) * dt;
       if (r.brake && v > 12) this.noseV -= feel.wheelie * 0.55 * dt * clamp(v / 30, 0, 1);
     } else {
       this.air += dt;
@@ -338,8 +344,8 @@ export class Riding {
         this.pitch = tilt + (this.pitch - tilt) * 0.3;
       }
     }
-    this.nose = clamp(this.nose + this.noseV * dt, -0.16, 0.62);
-    if (this.nose <= -0.16 || this.nose >= 0.62) this.noseV = 0;
+    this.nose = clamp(this.nose + this.noseV * dt, -0.16, 0.5);
+    if (this.nose <= -0.16 || this.nose >= 0.5) this.noseV = 0;
     if (!flying && this.nose < 0 && !r.brake) this.nose *= Math.exp(-dt * 8);
     this.pitch = clamp(this.pitch, -1.2, 1.2);
 
@@ -386,7 +392,8 @@ export class Riding {
     this.pos.z += b.nz * b.deep;
     const into = (this.vel.x - b.vx) * b.nx + (this.vel.z - b.vz) * b.nz;
     if (into >= 0) return;
-    const back = b.kind === "tree" || b.kind === "wall" || b.kind === "rock" ? 1.22 : 1.12;
+    // Two riders who touch swing apart softly.
+    const back = b.kind === "bike" ? 0.75 : b.kind === "tree" || b.kind === "wall" || b.kind === "rock" ? 1.22 : 1.12;
     this.vel.x -= b.nx * into * back;
     this.vel.z -= b.nz * into * back;
     this.strike(b, -into);

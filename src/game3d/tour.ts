@@ -1,7 +1,7 @@
 /**
  * The ride: everything a motorbike brings with it. It joins the machine on its wheels with the
- * town, the traffic, the hunters, the lights that move, the pieces things break into and the fires
- * that are left, and it sets the rider small tasks on the way. The engine keeps score and draws.
+ * town, the traffic, the police, the lights that move, the pieces things break into and the fires
+ * that are left. What the riding is for, a race, is decided in race.ts.
  */
 import * as THREE from "three";
 import type { Sfx, SfxName } from "../game/audio";
@@ -12,9 +12,10 @@ import type { Vessel } from "./fleet";
 import { Body, shatter, Wreckage, type Shard } from "./fracture";
 import { Lights, lit } from "./lights";
 import { Riding, type Bump, type Floor } from "./riding";
-import { DECK, roadPlace, roadPoint, roadSlope } from "./roads";
-import { Streets, type Car } from "./streets";
-import { PROPS, urban, type Prop } from "./town";
+import { Course } from "./course";
+import { DECK, LANES, roadPlace, roadPoint } from "./roads";
+import { PATROL, Streets, type Car } from "./streets";
+import { PROPS, type Prop } from "./town";
 import { MAX_FIRES, type VolumetricPass } from "./volumetric";
 import type { World } from "./world";
 
@@ -31,15 +32,17 @@ export interface Host {
   sfx: Sfx;
   rays: VolumetricPass;
   boom(at: V3, size: number, color: string, drift?: V3): void;
-  hurt(): void;
+  /** The rider has run into something, this hard. */
+  hurt(hard: number): void;
   shake(k: number): void;
-  score(n: number): void;
-  xp(n: number): void;
-  fuel(): void;
+  /** Something that deserves a little applause. */
+  style(what: "near" | "jump" | "smash" | "wreck", much: number): void;
   float(text: string, color: string, size: number, at?: V3): void;
   sound(name: SfxName, at: V3, pitch: number): void;
-  /** The bike has run into a hunter. */
+  /** The bike has run into a patrol car. */
   ram(c: Car, hard: number): void;
+  /** The bike has touched another rider: who, and out of them towards the bike. */
+  rub(what: unknown, nx: number, nz: number, hard: number): void;
   /** A new camera place: the bike was put somewhere else. */
   cut(): void;
 }
@@ -56,6 +59,10 @@ export interface Drive {
   /** No gas given: it only rolls along and keeps its distance. */
   easy: boolean;
   burn: number;
+  /** Waiting on the grid. */
+  hold?: boolean;
+  /** How much of the bends the bike takes by itself, 0 to 1. */
+  assist?: number;
 }
 
 /** What the instruments need to know of the rest of the game. */
@@ -65,11 +72,10 @@ export interface View {
   nitro: number;
   burning: boolean;
   crazy: boolean;
-  buoys: V3[];
-  pickups: V3[];
-  foes: ReadonlyArray<{ pos: V3; boss: boolean; car?: Car }>;
+  /** The other riders, and the next gate. */
+  riders: ReadonlyArray<{ pos: V3; color: string }>;
+  gate: V3 | null;
   time: number;
-  project(at: V3, out: V3): boolean;
 }
 
 interface Fire {
@@ -79,17 +85,6 @@ interface Fire {
   life: number;
   seed: number;
   on: Car | null;
-}
-
-export interface Task {
-  kind: "gates" | "jump" | "speed" | "shave" | "lose";
-  title: string;
-  /** What is done and what is asked for. */
-  done: number;
-  need: number;
-  left: number;
-  all: number;
-  gates: V3[];
 }
 
 const WOOD = "#b98a55";
@@ -119,35 +114,37 @@ function crumbs(i: number): Shard[] {
   return out;
 }
 
-const GATES = 6;
 const GEARS = [0.14, 0.27, 0.41, 0.57, 0.76, 1.01];
 
 export class Tour {
   public readonly group = new THREE.Group();
   public readonly bike: Riding;
   public readonly streets: Streets;
+  /** Arches over the road and boards beside its bends. */
+  public readonly course = new Course();
   public readonly lights = new Lights();
   private readonly wrecks: Wreckage;
   private readonly bits: Wreckage;
   private readonly fires: Fire[] = [];
   private readonly spouts: Array<{ at: V3; t: number }> = [];
-  private readonly columns: THREE.InstancedMesh;
   /** The bike in pieces: what is drawn, and how it flies. */
   private readonly parts: Array<{ mesh: THREE.Mesh; body: Body; mid: V3; size: number }> = [];
   private readonly cuts = new Map<Loose, THREE.BufferGeometry>();
   private thrown: Body | null = null;
   private hidden: THREE.Object3D[] = [];
 
-  /** 0 to 5: how badly the Choir wants the rider. */
+  /** 0 to 5: how badly the police want the rider. Stays 0 where there are none. */
   public heat = 0;
-  private cool = 0;
-  public task: Task | null = null;
-  private taskT = 9;
-  private taskN = 0;
-  /** Metres of the running leap, and the longest of this ride. */
+  public wanted = false;
+  /** Road and direction of the race: where a fallen rider is put back. */
+  public path: { road: number; way: 1 | -1 } | null = null;
+  /** Seconds in which cars and riders are only air: right after a fall. */
+  public ghost = 0;
+  /** Whoever else can be touched. */
+  public others: ((x: number, z: number, y: number, r: number) => Bump | null) | null = null;
+  /** Metres of the running leap. */
   public leap = 0;
   private from = new V3();
-  public best = 0;
   /** Near misses in a row. */
   public shaves = 0;
   private shaveT = 0;
@@ -189,38 +186,27 @@ export class Tour {
     }, world.shared);
     this.wrecks = new Wreckage(this.streets.scrap, this.streets.models, (i) => this.streets.shards(i));
     this.bits = new Wreckage(lit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.05 })), PROPS.length, crumbs);
-    this.columns = new THREE.InstancedMesh(new THREE.CylinderGeometry(4.6, 4.6, 46, 36, 1, true).translate(0, 22, 0), new THREE.ShaderMaterial({
-      uniforms: { uTime: world.shared.uTime }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
-      vertexShader: "varying vec2 vP; varying float vNow; void main(){ vP = vec2(uv.x, position.y); vNow = float(gl_InstanceID == 0); gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4(position, 1.0); }",
-      fragmentShader: `uniform float uTime; varying vec2 vP; varying float vNow;
-void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9, 1.0, sin(vP.y * 1.6 - uTime * 5.0)) * exp(-max(vP.y, 0.0) * 0.16);
-  vec3 c = mix(vec3(0.15, 0.5, 0.75), vec3(1.6, 1.05, 0.25), vNow); gl_FragColor = vec4(c * (up * 0.42 + ring * 0.7 + 1.6 * exp(-abs(vP.y) * 2.4)) * mix(0.35, 1.0, vNow), 1.0); }`,
-    }), GATES);
-    this.columns.count = 0;
-    this.columns.frustumCulled = false;
-    this.group.add(this.streets.group, this.wrecks.mesh, this.bits.mesh, this.columns);
+    this.group.add(this.streets.group, this.course.group, this.wrecks.mesh, this.bits.mesh);
   }
 
   /** Height of whatever is under a point. */
   public readonly floor = (x: number, z: number): number => this.bike.floor(x, z, this.f).y;
 
   private bikeTouch(x: number, z: number, y: number, r: number): Bump | null {
-    return this.host.world.touch(x, z, y, r) ?? this.streets.touch(x, z, y, r);
+    const fixed = this.host.world.touch(x, z, y, r);
+    return fixed || this.ghost > 0 ? fixed : (this.others?.(x, z, y, r) ?? this.streets.touch(x, z, y, r));
   }
 
   /* --------------------------------- Start -------------------------------- */
 
-  /** Puts the bike on its road and empties the world of what was left from the last ride. */
-  public begin(vessel: Vessel, z: number, way: 1 | -1, u: number, speed: number, menu: boolean): void {
+  /** Puts the bike on a road and empties the world of what was left from the last ride. */
+  public begin(vessel: Vessel, road: number, z: number, way: 1 | -1, u: number, speed: number, much: number): void {
     this.clear();
+    this.path = { road, way };
     this.bike.feel = vessel.wheels!;
-    this.bike.place(2, z, way, u, speed);
+    this.bike.place(road, z, way, u, speed);
     this.streets.start(this.bike.pos.x);
-    this.streets.much = menu ? 0.6 : 1;
-    this.heat = menu ? 0 : 0.001;
-    this.taskT = 9;
-    this.taskN = Math.floor(Math.random() * 4);
-    this.best = 0;
+    this.streets.much = much;
   }
 
   public clear(): void {
@@ -231,9 +217,10 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     this.fires.length = this.spouts.length = 0;
     this.host.rays.fires = 0;
     this.lights.clear();
-    this.columns.count = 0;
-    this.task = null;
-    this.heat = this.cool = this.leap = this.shaves = this.shaveT = this.stuck = this.out = this.jams = 0;
+    this.wanted = false;
+    this.others = this.path = null;
+    this.course.clear();
+    this.heat = this.ghost = this.leap = this.shaves = this.shaveT = this.stuck = this.out = this.jams = 0;
     this.lane = null;
     this.mend();
   }
@@ -243,10 +230,11 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
   /** One step of everything on the ground. */
   public update(dt: number, r: Drive, alive: boolean, nitro: number): void {
     const b = this.bike;
+    this.ghost = Math.max(0, this.ghost - dt);
     if (alive) {
       // After a wall the bike finds its own way back to the road, unless the player steers.
       this.help = r.free ? Math.max(0, this.help - dt) : 0;
-      const reins = r.auto || this.help > 0 ? this.steady(r, dt) : { ...r, lane: null };
+      const reins: Drive & { lane: number | null } = r.hold ? { ...r, want: 0, push: 0, brake: false, lane: null } : r.auto || this.help > 0 ? this.steady(r, dt) : { ...r, lane: null };
       if (!r.auto && r.easy && r.free && b.surface === "road") {
         const at = roadPlace(b.pos.x, b.pos.z);
         const safe = this.safe(at.u, at.u);
@@ -254,7 +242,7 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
         reins.brake ||= b.speed > safe + 5;
       }
       // Nose against a wall: it backs out by itself.
-      this.stuck = !r.brake && Math.abs(b.ahead) < 1.6 && b.air <= 0 ? this.stuck + dt : 0;
+      this.stuck = !r.brake && !r.hold && Math.abs(b.ahead) < 1.6 && b.air <= 0 ? this.stuck + dt : 0;
       if (this.stuck > 1.2 && this.out <= 0) {
         [this.out, this.stuck, this.help] = [2.3, 0, 7];
         this.jams = b.pos.distanceTo(this.jam) < 9 ? this.jams + 1 : 1;
@@ -269,7 +257,7 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
         reins.steer = -reins.steer;
       }
       const flying = b.air > 0.05;
-      b.update(dt, { ...reins, wet: this.wet });
+      b.update(dt, { ...reins, wet: this.wet, assist: r.assist ?? 1 });
       this.gears(dt, r, nitro);
       if (b.air > 0.05) {
         if (!flying) this.from.copy(b.pos);
@@ -283,8 +271,8 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     }
     this.streets.update(dt);
     this.settle(dt);
-    this.cooling(dt);
-    if (alive) this.tasks(dt);
+    this.shaveT = Math.max(0, this.shaveT - dt);
+    this.boomT = Math.max(0, this.boomT - dt);
   }
 
   private get wet(): number {
@@ -296,9 +284,9 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     const b = this.bike;
     const at = roadPlace(b.pos.x, b.pos.z);
     const way = Math.cos(b.yaw) > 0 ? -1 : 1;
-    if (Math.abs(at.u) > 11 || Math.abs(wrap(b.yaw - (way < 0 ? 0 : Math.PI) - Math.atan(at.s))) > 0.75) {
+    if (Math.abs(at.u) > DECK - 2 || Math.abs(wrap(b.yaw - (way < 0 ? 0 : Math.PI) - Math.atan(at.s))) > 0.75) {
       // Back to the road first.
-      roadPoint(at.k, b.pos.z + way * (24 + Math.abs(at.u) * 0.5), -way * 6.2, this.a);
+      roadPoint(at.k, b.pos.z + way * (24 + Math.abs(at.u) * 0.5), -way * LANES[1], this.a);
       const turn = wrap(Math.atan2(-(this.a.x - b.pos.x), -(this.a.z - b.pos.z)) - b.yaw);
       return { ...r, steer: clamp(-turn * 1.9, -1, 1), want: Math.min(r.want, Math.abs(turn) > 0.5 ? 13 : 24), free: false, lane: null };
     }
@@ -306,7 +294,7 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     if (this.laneT <= 0 || this.lane === null) {
       this.laneT = 0.3;
       let best = -1e9;
-      for (const l of [2.35, 4.3, 6.2, -2.35]) {
+      for (const l of [...LANES, -LANES[0]]) {
         const lane = -way * l;
         const [gap] = this.room(lane);
         const worth = Math.min(gap, 170) - Math.abs(lane - at.u) * 4 - (l < 0 ? 60 : 0) - (lane === this.lane ? 0 : 6);
@@ -325,7 +313,7 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
   }
 
   /** Metres to the next car in a lane, and its speed. */
-  private room(lane: number): [number, number] {
+  public room(lane: number): [number, number] {
     const b = this.bike;
     const way = Math.cos(b.yaw) > 0 ? -1 : 1;
     let [gap, v] = [400, 400];
@@ -343,6 +331,11 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
   }
 
   private gears(dt: number, r: Drive, nitro: number): void {
+    if (r.hold) {
+      // On the grid the throttle only makes noise.
+      this.turns += ((r.want > 0 ? 0.84 + Math.random() * 0.14 : 0.2) - this.turns) * Math.min(1, dt * 9);
+      return this.host.sfx.setEngine({ turns: this.turns, pull: r.want > 0 ? 0.7 : 0.1, slide: 0 });
+    }
     const k = clamp(this.bike.speed / nitro, 0, 1);
     let g = 0;
     while (g < GEARS.length - 1 && k > GEARS[g]) g += 1;
@@ -375,11 +368,7 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     }
     if (this.leap > 14) {
       const m = Math.round(this.leap);
-      const gain = m * 10;
-      this.best = Math.max(this.best, m);
-      host.score(gain);
-      host.float(`JUMP ${m} M  +${gain}`, "#7df9ff", 18);
-      if (this.task?.kind === "jump") this.task.done = Math.max(this.task.done, m);
+      host.style("jump", m);
     }
     this.leap = 0;
   }
@@ -395,11 +384,12 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     this.knockT -= 1 / 60;
     if (b.bump && hard > 0) {
       const { bump: hit } = b;
-      const c = hit.what as Car | undefined;
-      if (c) {
+      if (hit.kind === "bike") this.host.rub(hit.what, hit.nx, hit.nz, hard);
+      else if (hit.kind === "car") {
+        const c = hit.what as Car;
         this.streets.hit(c, hit.nx, hit.nz, hard);
         if (c.mode === "hunt") this.host.ram(c, hard);
-        else if (hard > 6) this.warm(hard > 16 ? 0.6 : 0.3);
+        else if (hard > 6) this.warm(0.15);
       }
       if (hard > 4 && this.knockT <= 0) {
         this.knockT = 0.25;
@@ -408,7 +398,8 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
         this.a.copy(b.pos).setY(b.pos.y + 0.6);
         this.sparks(this.a.x - hit.nx * 0.4, this.a.y, this.a.z - hit.nz * 0.4, hit.nx * 6 + b.vel.x * 0.4, hit.nz * 6 + b.vel.z * 0.4, Math.min(26, 6 + hard));
       }
-      if (hard > 14) this.host.hurt();
+      // Two bikes that touch push each other away; it takes more to throw somebody off.
+      if (hit.kind !== "bike" || hard > 20) this.host.hurt(hard);
     }
     b.blow = 0;
     b.bump = null;
@@ -424,7 +415,7 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     const at = this.m.compose(this.a.set(p.x, p.y, p.z), this.q.setFromAxisAngle(this.b.set(0, 1, 0), p.yaw), this.one);
     this.bits.break(p.kind, at, "#ffffff", vel ? this.c.copy(vel).multiplyScalar(0.55) : this.c.set(0, 0, 0), this.d.copy(blow), power, 9);
     this.host.sound(p.kind === 0 ? "hit" : "crash", this.a.set(p.x, p.y, p.z), p.kind === 2 ? 0.7 : 1.5);
-    this.host.score(20);
+    this.host.style("smash", 1);
     if (p.kind === 4 && this.spouts.length < 3) this.spouts.push({ at: new V3(p.x, p.y, p.z), t: 9 });
   }
 
@@ -433,16 +424,18 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     const b = this.bike;
     for (let i = 0; i < 24; i += 1) this.puff(b.pos.x + rand(-1, 1), 0.3, b.pos.z + rand(-1, 1), rand(-5, 5), rand(3, 11), rand(-5, 5), rand(0.6, 1.2), rand(0.7, 1.6), "#dfeaf0");
     this.host.sfx.play("splash", 1.1);
-    this.host.hurt();
     this.upright();
   }
 
   /** Back on its wheels in the right lane, already rolling. */
-  private upright(): void {
+  public upright(speed = 18): void {
     const b = this.bike;
-    const at = roadPlace(b.pos.x, b.pos.z);
-    const way = Math.cos(b.yaw) > 0 ? -1 : 1;
-    b.place(at.k, b.pos.z, way, -way * 6.2, 18);
+    const way = this.path?.way ?? (Math.cos(b.yaw) > 0 ? -1 : 1);
+    const road = this.path?.road ?? roadPlace(b.pos.x, b.pos.z).k;
+    // In the lane with the most room.
+    const lane = LANES.map((l) => -way * l).sort((p, q) => this.room(q)[0] - this.room(p)[0])[0];
+    b.place(road, b.pos.z, way, lane, speed);
+    this.ghost = 1.8;
     this.leap = this.out = this.stuck = this.help = this.jams = 0;
     this.host.cut();
   }
@@ -450,25 +443,16 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
   private shave(gap: number): void {
     this.shaves = this.shaveT > 0 ? this.shaves + 1 : 1;
     this.shaveT = 5;
-    const gain = 50 * Math.min(8, this.shaves);
-    this.host.score(gain);
-    this.host.float(`NEAR MISS${this.shaves > 1 ? ` ×${this.shaves}` : ""}  +${gain}`, gap < 0.5 ? "#ffd76a" : "#c8f8ff", 15 + Math.min(4, this.shaves));
-    this.host.sfx.play("flyby", 1.9);
-    if (this.task?.kind === "shave") this.task.done += 1;
+    this.host.style("near", this.shaves);
+    this.host.sfx.play("flyby", gap < 0.5 ? 2.1 : 1.9);
   }
 
-  /** The Choir hears of it. */
+  /** The police hear of it, where there are any. */
   public warm(n: number): void {
+    if (!this.wanted) return;
     const was = Math.ceil(this.heat);
     this.heat = clamp(this.heat + n, 0, 5);
-    this.cool = 18;
-    if (Math.ceil(this.heat) > was && this.heat > 0.01) this.host.float(`HEAT ${"★".repeat(Math.ceil(this.heat))}`, "#ff7a5a", 18);
-  }
-
-  private cooling(dt: number): void {
-    this.shaveT = Math.max(0, this.shaveT - dt);
-    this.boomT = Math.max(0, this.boomT - dt);
-    if ((this.cool -= dt) < 0) this.heat = Math.max(0, this.heat - dt * 0.09);
+    if (Math.ceil(this.heat) > was) this.host.float(`HEAT ${"★".repeat(Math.ceil(this.heat))}`, "#ff7a5a", 18);
   }
 
   /* -------------------------------- Breaking -------------------------------- */
@@ -500,7 +484,8 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     this.burnAt(at.setY(this.floor(at.x, at.z)), 1.1 + size.mass * 0.16, rand(13, 19));
     const d = this.bike.pos.distanceTo(at);
     host.shake(clamp(1.1 - d / 60, 0, 0.9));
-    if (c.mode !== "hunt") this.warm(0.7);
+    if (c.kind === PATROL) host.style("wreck", 1);
+    else this.warm(0.25);
     this.streets.alarm(at, 95);
     // One wreck may set off the next, but not a whole street in one moment.
     if (this.boomT <= 0) {
@@ -508,7 +493,7 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
       this.streets.blast(at, 8.5, 34);
     }
     this.jolt(at, 9);
-    if (d < 5.5) host.hurt();
+    if (d < 3.5) host.hurt(18);
   }
 
   /** Something blew up here. Loose things and cars feel it. */
@@ -517,7 +502,7 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     this.lights.blast(at, "#ffa050", 700, 60 + near * 2, 0.8);
     const y = this.floor(at.x, at.z);
     if (at.y - y > near) return;
-    if (this.streets.blast(at, near, dmg) > 0) this.warm(0.2);
+    this.streets.blast(at, near, dmg);
     this.streets.alarm(at, 130);
     this.jolt(at, near);
     if (at.y - y < 5 && near > 9) this.burnAt(this.d.set(at.x, y, at.z).clone(), 1.5, 7);
@@ -590,7 +575,8 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     return t.p;
   }
 
-  private mend(): void {
+  /** The machine is whole again, and its rider back on it. */
+  public mend(): void {
     for (const p of this.parts) this.group.remove(p.mesh);
     this.parts.length = 0;
     for (const o of this.hidden) o.visible = true;
@@ -669,108 +655,8 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     }
   }
 
-  /* ---------------------------------- Tasks --------------------------------- */
-
-  private tasks(dt: number): void {
-    const { host } = this;
-    const t = this.task;
-    if (!t) {
-      if ((this.taskT -= dt) <= 0) this.give();
-      return;
-    }
-    t.left -= dt;
-    if (t.kind === "speed") t.done = Math.max(t.done, Math.round(this.bike.speed * 3.6));
-    if (t.kind === "gates" && t.gates[0] && Math.hypot(t.gates[0].x - this.bike.pos.x, t.gates[0].z - this.bike.pos.z) < 6.4) {
-      t.gates.shift();
-      t.done += 1;
-      t.left += 2;
-      host.sfx.play("gate", 1 + t.done * 0.07);
-      host.float(`GATE ${t.done} / ${t.need}`, "#ffd76a", 17);
-    }
-    if (t.done >= t.need) {
-      const gain = 1000 + 250 * this.taskN;
-      host.score(gain);
-      host.xp(70);
-      host.fuel();
-      host.sfx.play("levelUp");
-      host.float(`${t.title} DONE  +${gain}`, "#8dffa6", 22);
-    } else if (t.left <= 0) host.float(`${t.title}: TIME IS UP`, "#ffb09a", 17);
-    else return;
-    this.task = null;
-    this.columns.count = 0;
-    this.taskT = 13;
-  }
-
-  private give(): void {
-    const top = (this.nitro * 0.86 * 3.6) / 10;
-    const make = (kind: Task["kind"], title: string, need: number, left: number, gates: V3[] = []): void => {
-      this.task = { kind, title, done: 0, need, left, all: left, gates };
-    };
-    const hunted = this.streets.cars.filter((c) => c.mode === "hunt").length;
-    const n = this.taskN++ % 4;
-    if (hunted > 1 && this.heat > 1) make("lose", "SHAKE THEM OFF", hunted, 60);
-    else if (n === 0) {
-      const gates = this.trail();
-      if (gates.length < 4) return void (this.taskT = 3);
-      make("gates", "HILL RUN", gates.length, 14 + gates.length * 8, gates);
-    } else if (n === 1) make("speed", "TOP SPEED", Math.round(top) * 10, 45);
-    else if (n === 2) make("jump", "LONG JUMP", 25, 60);
-    else make("shave", "CLOSE SHAVES", 5, 45);
-    this.host.sfx.play("static");
-  }
-
-  /** Top speed of the bike in use, for the tasks. */
+  /** Top speed of the bike in use, for the gears and the dial. */
   public nitro = 90;
-
-  /** A hunter is off the rider's back. */
-  public shaken(): void {
-    if (this.task?.kind === "lose") this.task.done += 1;
-  }
-
-  /** Six gates: along the road first, then off into the hills where the ground allows. */
-  private trail(): V3[] {
-    const b = this.bike;
-    const at = roadPlace(b.pos.x, b.pos.z);
-    const way = Math.cos(b.yaw) > 0 ? -1 : 1;
-    const side = Math.random() < 0.5 ? 1 : -1;
-    const out: V3[] = [];
-    let last = b.pos.clone();
-    let [along, off] = [150, 0];
-    for (let i = 0; i < GATES; i += 1) {
-      let [best, low] = [null as V3 | null, 1e9];
-      for (let j = 0; j < 14; j += 1) {
-        const z = b.pos.z + way * (along + rand(-12, 40));
-        const u = i === 0 ? 0 : clamp(off + side * rand(-10, 46), -150, 150);
-        if (Math.abs(u) > 9 && urban(at.k, z) > 0.1) continue;
-        const p = roadPoint(at.k, z, u, new V3());
-        p.y = this.floor(p.x, p.z);
-        if (p.y < 4) continue;
-        const steep = this.climb(last, p);
-        // A little up and down is what it is for, a wall is not.
-        const cost = steep > 0.62 ? 1e3 + steep * 100 : Math.abs(steep - 0.3) * 20 + (Math.abs(u) < 14 && i > 1 ? 14 : 0) + (this.host.world.touch(p.x, p.z, p.y, 5) ? 60 : 0);
-        if (cost < low) [best, low] = [p, cost];
-      }
-      if (!best || low > 900) break;
-      out.push(best);
-      last = best;
-      along = Math.abs(best.z - b.pos.z) + 95;
-      off = roadPlace(best.x, best.z).u;
-    }
-    return out;
-  }
-
-  /** Steepest part between two places. */
-  private climb(p: V3, q: V3): number {
-    const n = 8;
-    const step = Math.hypot(q.x - p.x, q.z - p.z) / n;
-    let [top, y] = [0, this.floor(p.x, p.z)];
-    for (let i = 1; i <= n; i += 1) {
-      const h = this.floor(p.x + ((q.x - p.x) * i) / n, p.z + ((q.z - p.z) * i) / n);
-      top = Math.max(top, Math.abs(h - y) / Math.max(1, step));
-      y = h;
-    }
-    return top;
-  }
 
   /* --------------------------------- Picture -------------------------------- */
 
@@ -795,7 +681,7 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     // The road works its own lamps out; everything that passes under them gets them here.
     if (lamps > 0.05) {
       world.lampsNear(b.pos.x, b.pos.z, (at) => lights.add(at, "#ffb469", 46 * lamps, 26, eye, DOWN, 0.3, 0, 1.2));
-      world.town?.shine(eye, (at, color, power, reach) => lights.add(at, color, power * lamps, reach, eye));
+      world.town?.shine(eye, (at, color, power, reach) => lights.add(at, color, 0.55 * power * lamps, reach, eye));
     }
     this.streets.shine(lights, eye, lamps, time);
     this.fires.sort((p, q) => p.at.distanceToSquared(eye) - q.at.distanceToSquared(eye));
@@ -812,17 +698,13 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     }
     rays.fires = n;
     lights.end(dt, eye);
-    const gates = this.task?.gates ?? [];
-    this.columns.count = Math.min(GATES, gates.length);
-    gates.forEach((g, i) => i < GATES && this.columns.setMatrixAt(i, this.m.makeTranslation(g.x, g.y, g.z)));
-    this.columns.instanceMatrix.needsUpdate = true;
     const near = this.streets.cars.reduce((d, c) => (c.mode === "hunt" ? Math.min(d, c.at.distanceTo(eye)) : d), 1e4);
     this.host.sfx.setSiren(alive ? clamp(1 - near / 240, 0, 1) : 0);
   }
 
   /* ----------------------------------- HUD ---------------------------------- */
 
-  /** Speed, gears, map, heat and the running task, drawn like instruments behind one pane of glass. */
+  /** Speed, gears, map and heat, drawn like instruments behind one pane of glass. */
   public paint(g: CanvasRenderingContext2D, W: number, H: number, v: View): void {
     const mono = (size: number, weight = 700): string => `${weight} ${v.crazy ? Math.max(11, size) : size}px "JetBrains Mono", ui-monospace, Consolas, monospace`;
     const low = H < 520;
@@ -832,7 +714,6 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     g.lineCap = "butt";
     this.dial(g, W, H, v, low, mono);
     this.chart(g, W, H, v, low, mono);
-    this.orders(g, W, H, v, low, mono);
     g.restore();
   }
 
@@ -849,9 +730,9 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
 
   private dial(g: CanvasRenderingContext2D, W: number, H: number, v: View, low: boolean, mono: (size: number, weight?: number) => string): void {
     const tall = W < H;
-    const r = v.pad ? (low ? 36 : 48) : v.small ? 46 : 68;
-    // The corner belongs to the weapon keys, so the dial stands above them. On phones it sits between the stick and the road.
-    const [x, y] = v.pad ? (tall ? [W - r - 14, 232] : [Math.min(228, W * 0.29), H * 0.57]) : [W - r - 28, H - (v.small ? 250 : 292)];
+    const r = v.pad ? (low ? 40 : 50) : v.small ? 52 : W < 1380 ? 84 : 98;
+    // On phones the corners belong to the thumbs, and the dial sits between the stick and the road.
+    const [x, y] = v.pad ? (tall ? [W - r - 14, 232] : [Math.min(228, W * 0.29), H * 0.57]) : [W - r - 30, H - r - 30];
     const from = 2.36;
     const span = 4.71;
     const top = this.nitro * 3.6;
@@ -906,11 +787,11 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     }
   }
 
-  /** The map: heading up, with the road, everyone on it, hunters, gates and ramps. */
+  /** The map: heading up, with the road and everyone on it. */
   private chart(g: CanvasRenderingContext2D, W: number, H: number, v: View, low: boolean, mono: (size: number, weight?: number) => string): void {
     const tall = W < H;
     // Kept narrow enough to stand beside the key hints and the missiles.
-    const r = v.pad ? (low ? 36 : 48) : v.small ? 48 : W < 1380 ? 58 : 76;
+    const r = v.pad ? (low ? 36 : 48) : v.small ? 48 : W < 1380 ? 70 : 84;
     const [x, y] = v.pad ? [r + 14, low ? 146 : tall ? 200 : 170] : [r + (W < 1380 ? 14 : 26), H - r - 34];
     const reach = 230;
     const k = r / reach;
@@ -950,11 +831,10 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
       g.fill();
     };
     for (const q of this.streets.cars) if (q.mode !== "hunt") dot(q.at.x, q.at.z, 1.8, q.fuse > 0 ? "#ff8a3a" : "#c7d2dc");
-    for (const p of v.pickups) dot(p.x, p.z, 2.6, "#8dffa6", true);
-    for (const p of v.buoys) dot(p.x, p.z, 3, "#ffc266", true);
-    this.task?.gates.forEach((p, i) => dot(p.x, p.z, i ? 2.4 : 4, i ? "rgba(125,249,255,0.75)" : "#ffd76a", i === 0));
+    if (v.gate) dot(v.gate.x, v.gate.z, 4, "#ffffff", true);
     const flash = (v.time * 4) % 1 < 0.5;
-    for (const f of v.foes) dot(f.pos.x, f.pos.z, f.boss ? 5 : f.car ? 3.4 : 2.6, f.car ? (flash ? "#ff3a2c" : "#4a7dff") : "#ff5a4a", true);
+    for (const c of this.streets.cars) if (c.mode === "hunt" || c.kind === PATROL) dot(c.at.x, c.at.z, 3.4, flash ? "#ff3a2c" : "#4a7dff", c.mode === "hunt");
+    for (const q of v.riders) dot(q.pos.x, q.pos.z, 3.2, q.color, true);
     g.restore();
     g.fillStyle = "#ffffff";
     g.beginPath();
@@ -969,12 +849,13 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     g.beginPath();
     g.arc(x, y, r + 2, 0, 6.2832);
     g.stroke();
+    if (!this.wanted) return;
     // Heat, right above the map.
     const stars = Math.ceil(this.heat - 0.02);
     const size = low || v.small ? 11 : W < 1380 ? 14 : 16;
     g.font = `800 ${size}px system-ui, sans-serif`;
     for (let i = 0; i < 5; i += 1) {
-      g.fillStyle = i < stars ? (this.cool > 0 || flash ? "#ff5a3a" : "rgba(255,90,58,0.45)") : "rgba(255,255,255,0.22)";
+      g.fillStyle = i < stars ? "#ff5a3a" : "rgba(255,255,255,0.22)";
       g.fillText("★", x + (i - 2) * size * 1.05, y - r - size * 0.9);
     }
     if (!low && !v.small) {
@@ -984,83 +865,6 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     }
   }
 
-  /** The task that is running, with its clock, and a sign at the next gate. */
-  private orders(g: CanvasRenderingContext2D, W: number, H: number, v: View, low: boolean, mono: (size: number, weight?: number) => string): void {
-    const t = this.task;
-    if (!t) return;
-    const gate = t.gates[0];
-    if (gate) {
-      const front = v.project(this.b.copy(gate).setY(gate.y + 4), this.c);
-      const d = Math.round(this.bike.pos.distanceTo(gate));
-      const x = front ? clamp(this.c.x, 40, W - 40) : this.c.x < W / 2 ? W - 40 : 40;
-      const y = front ? clamp(this.c.y, H * 0.26, H * 0.62) : H * 0.45;
-      g.strokeStyle = "rgba(2,6,14,0.8)";
-      g.lineWidth = 3;
-      g.font = mono(low ? 11 : 13, 800);
-      const label = front && x > 40 && x < W - 40 ? `${d} M` : x < W / 2 ? `◀ ${d} M` : `${d} M ▶`;
-      g.textAlign = x <= 40 ? "left" : x >= W - 40 ? "right" : "center";
-      g.strokeText(label, x, y);
-      g.fillStyle = "#ffd76a";
-      g.fillText(label, x, y);
-      g.textAlign = "center";
-    }
-    const tall = W < H;
-    const hurry = t.left < 8 && (v.time * 3) % 1 < 0.5;
-    const unit = { gates: "GATES", jump: "M", speed: "KM/H", shave: "TIMES", lose: "HUNTERS" }[t.kind];
-    const clock = `${Math.floor(t.left / 60)}:${String(Math.floor(t.left % 60)).padStart(2, "0")}`;
-    if (low) {
-      // One quiet line above the horizon: every corner has a thumb or a number in it.
-      g.font = mono(11, 800);
-      const text = `${t.title}  ${t.done}/${t.need} ${unit}  `;
-      const [a, b] = [g.measureText(text).width, g.measureText(clock).width];
-      const x = (W - a - b) / 2;
-      const y = 128;
-      g.fillStyle = "rgba(4,8,15,0.6)";
-      g.beginPath();
-      g.roundRect(x - 10, y - 11, a + b + 20, 22, 5);
-      g.fill();
-      g.textAlign = "left";
-      g.fillStyle = "#ffd76a";
-      g.fillText(text, x, y);
-      g.fillStyle = hurry ? "#ff5a4a" : "#ffffff";
-      g.fillText(clock, x + a, y);
-      g.fillStyle = "#ffd76a";
-      g.fillRect(x - 10, y + 9, (a + b + 20) * clamp(t.done / t.need, 0, 1), 2);
-      g.textAlign = "center";
-      return;
-    }
-    const wide = v.small ? 178 : 236;
-    const high = 54;
-    const x = v.pad ? (tall ? 14 : W - wide - 14) : 26;
-    const y = v.pad ? (tall ? 262 : 92) : 150;
-    g.fillStyle = "rgba(4,8,15,0.66)";
-    g.beginPath();
-    g.roundRect(x, y, wide, high, 6);
-    g.fill();
-    g.textAlign = "left";
-    g.font = mono(v.small ? 11 : 13, 800);
-    g.fillStyle = "#ffd76a";
-    g.fillText(t.title, x + 12, y + high * 0.32);
-    g.textAlign = "right";
-    g.fillStyle = hurry ? "#ff5a4a" : "#ffffff";
-    g.fillText(clock, x + wide - 12, y + high * 0.32);
-    g.font = mono(v.small ? 9 : 10.5);
-    g.textAlign = "left";
-    g.fillStyle = "rgba(255,255,255,0.85)";
-    g.fillText(`${t.done} / ${t.need} ${unit}`, x + 12, y + high * 0.66);
-    g.fillStyle = "rgba(255,255,255,0.16)";
-    g.fillRect(x + 12, y + high - 8, wide - 24, 3);
-    g.fillStyle = "#ffd76a";
-    g.fillRect(x + 12, y + high - 8, (wide - 24) * clamp(t.done / t.need, 0, 1), 3);
-    g.textAlign = "center";
-  }
-
-  /** Shots light up the street too. */
-  public muzzle(at: V3): void {
-    this.lights.blast(at, "#ffd08a", 26, 16, 0.06);
-  }
-
-  /** Nothing of the ride may be left when the player takes off again. */
   /** Work that can wait for a quiet moment. False when nothing is left. */
   public learn(): boolean {
     return this.wrecks.learn() || this.bits.learn();
@@ -1072,7 +876,7 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     this.wrecks.pose(true);
     this.bits.pose(true);
     const town = this.host.world.town;
-    const all = [this.columns, this.wrecks.mesh, this.bits.mesh, ...this.streets.group.children, ...(town?.group.children ?? [])] as THREE.Mesh[];
+    const all = [this.wrecks.mesh, this.bits.mesh, ...this.streets.group.children, ...this.course.group.children, ...(town?.group.children ?? [])] as THREE.Mesh[];
     const seen = new Set<THREE.Material>();
     for (const o of all) {
       const m = o.material as THREE.Material;
@@ -1097,25 +901,7 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     this.bits.pose(false);
   }
 
-  /** On to another stretch of the road, in the same lane, with everybody around. Returns how far that was. */
-  public shift(z: number): V3 {
-    const b = this.bike;
-    const from = b.pos.clone();
-    const [vel, roll] = [b.speed, b.roll];
-    const { k, u } = roadPlace(from.x, from.z);
-    this.streets.shift(z - from.z);
-    b.place(k, z, Math.cos(b.yaw) > 0 ? -1 : 1, clamp(u, -DECK + 2, DECK - 2), vel);
-    b.roll = roll;
-    this.wrecks.clear();
-    this.bits.clear();
-    this.fires.length = this.spouts.length = 0;
-    this.lights.clear();
-    this.columns.count = 0;
-    if (this.task?.kind === "gates") this.task = null;
-    this.leap = 0;
-    this.host.cut();
-    return b.pos.clone().sub(from);
-  }
+  /** Nothing of the ride may be left when the player takes off again. */
   public leave(): void {
     this.clear();
     this.host.sfx.setEngine(null);
@@ -1128,31 +914,13 @@ void main(){ float up = exp(-max(vP.y, 0.0) * 0.11); float ring = smoothstep(0.9
     return roadPoint(this.streets.on, z, u, out);
   }
 
-  /** A stretch of the road ahead for buoys and the like. */
-  public ahead(far: number, u: number): V3 {
-    const b = this.bike;
-    const at = roadPlace(b.pos.x, b.pos.z);
-    const way = Math.cos(b.yaw) > 0 ? -1 : 1;
-    const p = roadPoint(at.k, b.pos.z + way * far, u, new V3());
-    p.y = this.floor(p.x, p.z);
-    return p;
-  }
-
-  /** Heading of the road where the bike is, the way it goes. */
-  public get course(): number {
-    const at = roadPlace(this.bike.pos.x, this.bike.pos.z);
-    return Math.atan(roadSlope(at.k, this.bike.pos.z)) + (Math.cos(this.bike.yaw) > 0 ? 0 : Math.PI);
-  }
-
   public dispose(): void {
     this.clear();
     this.streets.dispose();
+    this.course.dispose();
     this.wrecks.dispose();
     this.bits.dispose();
     (this.bits.mesh.material as THREE.Material).dispose();
-    this.columns.geometry.dispose();
-    (this.columns.material as THREE.Material).dispose();
-    this.columns.dispose();
   }
 }
 const DOWN = new V3(0, -1, 0);

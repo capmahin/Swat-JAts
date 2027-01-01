@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { CraftKind } from "../game/vector";
 import { INITIAL_HUD, type HudState } from "../game/types";
+import { RaceStatus, raceSample } from "./race";
 import { CommsToast, Hud, InputHint, MissileMenu, Radar, ThrottleButtons, WeaponButtons } from "./ui";
 
 /** How often the flight's instruments are drawn behind the cover, each time in another state. */
@@ -45,6 +46,7 @@ export function Rehearsal({ step, kind, sketch }: { step: number; kind: CraftKin
   return createPortal(
     <div className="arena-root pointer-events-none fixed inset-0 z-[101] overflow-hidden font-display text-ink antialiased opacity-[0.004]" aria-hidden="true" inert>
       <canvas ref={paper} className="absolute inset-0 h-full w-full" />
+      {kind === "bike" ? <RaceStatus r={raceSample(step)} touch={false} /> : null}
       <Hud hud={hud} />
       {step === 3 ? <div className="danger-vignette" /> : null}
       <InputHint kind={kind} />

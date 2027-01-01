@@ -109,6 +109,13 @@ export class Poster {
     const unit = length * 0.6;
     const size = length * 0.045;
     cast.beads.begin();
+    // A motorbike races: nothing that shoots flies with it.
+    if (craft.cycle) {
+      cast.beads.end();
+      cast.rockets.count = cast.carriers.count = 0;
+      cast.drones.show(0);
+      return;
+    }
     this.smoke += dt * 34;
     const puffs = Math.min(3, Math.floor(this.smoke));
     this.smoke -= Math.floor(this.smoke);
@@ -116,7 +123,7 @@ export class Poster {
     RACK.forEach((k, i) => {
       const [x, y, z, out] = (craft.boat ? SEA : this.tall ? TALL : WIDE)[i];
       const sway = time * 0.7 + i * 1.7;
-      this.p.set(x * unit + Math.sin(sway) * 0.25 * (craft.cycle ? 0.3 : 1), y * unit + Math.sin(sway * 1.3) * 0.2 * (craft.cycle ? 0.3 : 1), z * unit - late * length * 0.8 + Math.sin(sway * 0.6) * 0.5 * (craft.cycle ? 0.3 : 1)).applyQuaternion(hold).add(jet.position);
+      this.p.set(x * unit + Math.sin(sway) * 0.25, y * unit + Math.sin(sway * 1.3) * 0.2, z * unit - late * length * 0.8 + Math.sin(sway * 0.6) * 0.5).applyQuaternion(hold).add(jet.position);
       this.q.copy(hold).multiply(this.r.setFromEuler(this.e.set(0, out, 0)));
       cast.beads.push(this.p, this.q, size, k.color, 0.8, 0.8);
       cast.beads.streak(this.p, this.q, size, k.color, 9, 0.5);
@@ -141,20 +148,18 @@ export class Poster {
     // Air spins off every wingtip: ribbons 0 and 1 belong to the jet, the rest to the drones.
     jet.updateMatrixWorld();
     if (!craft.boat) craft.tips.slice(0, 2).forEach((t, i) => cast.vortices.trace(i, this.p.copy(t).applyMatrix4(jet.matrixWorld), time, 0.95, 1.4));
-    // Beside a small bike they are toys, or one wing would fill the picture.
-    const little = craft.cycle ? 0.17 : 1;
     const places = this.tall ? ESCORT_TALL : ESCORT_WIDE;
     cast.drones.show(places.length);
     places.forEach(([x, y, z], i) => {
       const sway = time * 0.5 + i * 2.4;
       this.p.set(x, y, 0.5).applyMatrix4(camera.projectionMatrixInverse);
       this.p.multiplyScalar((z * length) / -this.p.z);
-      this.p.x += Math.sin(sway) * 0.5 * little + late * length;
-      this.p.y += Math.sin(sway * 1.4) * 0.4 * little;
+      this.p.x += Math.sin(sway) * 0.5 + late * length;
+      this.p.y += Math.sin(sway * 1.4) * 0.4;
       this.p.applyMatrix4(camera.matrixWorld);
       this.q.setFromEuler(this.e.set(0, yaw, -0.22 + Math.sin(sway * 0.9) * 0.1));
-      cast.drones.put(i, this.p, this.q, 0.6 * little, tint, time);
-      DRONE_TIPS.forEach((t, j) => cast.vortices.trace(2 + i * 2 + j, this.o.copy(t).multiplyScalar(0.6 * little).applyQuaternion(this.q).add(this.p), time, 0.6, 1.4));
+      cast.drones.put(i, this.p, this.q, 0.6, tint, time);
+      DRONE_TIPS.forEach((t, j) => cast.vortices.trace(2 + i * 2 + j, this.o.copy(t).multiplyScalar(0.6).applyQuaternion(this.q).add(this.p), time, 0.6, 1.4));
     });
   }
 

@@ -234,7 +234,6 @@ export function buildCycle(id: string, way: ShipColorway, color: number, world: 
   sprung.add(extras);
   const gun = new THREE.Group();
   gun.position.set(...s.gunAt);
-  gun.add(new THREE.Mesh(s.gun, make("boatGun", () => new THREE.MeshStandardMaterial({ color: "#3b4149", roughness: 0.36, metalness: 0.85, envMapIntensity: 0.7 }))));
   extras.add(gun);
   const pilot = new THREE.Group();
   const grip = { at: s.helm.at, axis: s.helm.axis, swing: s.helm.swing } as Helm;
@@ -286,10 +285,63 @@ export function buildCycle(id: string, way: ShipColorway, color: number, world: 
 export function disposeCycles(): void {
   for (const s of machines.values()) {
     for (const m of [s.frame, s.steer, s.fork, s.front, s.arm, s.rear]) for (const w of [m.metal, m.skin]) w?.geo.dispose();
-    for (const g of [s.dials, s.stop, s.gun, s.crew.skin, s.crew.hands, ...s.rims, ...[...s.lamps, ...s.steerLamps].map(([l]) => l), ...(s.glass ? [s.glass] : [])]) g.dispose();
+    for (const g of [s.dials, s.stop, s.crew.skin, s.crew.hands, ...s.rims, ...[...s.lamps, ...s.steerLamps].map(([l]) => l), ...(s.glass ? [s.glass] : [])]) g.dispose();
   }
   machines.clear();
 }
+
+/** A wheel in the finished machine: axle height and place along it, and the outline of its tyre as [radius, half width]. */
+interface Foot {
+  y: number;
+  z: number;
+  rim: ReadonlyArray<readonly [number, number]>;
+}
+const standing = new Map<string, readonly [Foot, Foot]>();
+/** The points of a tyre that can touch the road, one for every way it may lean. */
+const outline = (m: Made): Array<readonly [number, number]> => {
+  const p = m.metal!.geo.getAttribute("position");
+  const out = new Map<number, readonly [number, number]>();
+  for (let i = 0; i < 14; i += 1) {
+    const [c, s] = [Math.cos(i * 0.1), Math.sin(i * 0.1)];
+    let [best, at] = [-1, 0];
+    for (let j = 0; j < p.count; j += 1) {
+      const far = Math.hypot(p.getY(j), p.getZ(j)) * c + Math.abs(p.getX(j)) * s;
+      if (far > best) [best, at] = [far, j];
+    }
+    out.set(at, [Math.hypot(p.getY(at), p.getZ(at)) * BIKE_SCALE, Math.abs(p.getX(at)) * BIKE_SCALE]);
+  }
+  return [...out.values()];
+};
+const feetOf = (id: string): readonly [Foot, Foot] => {
+  let f = standing.get(id);
+  if (!f) {
+    const s = machineOf(id);
+    const foot = (i: 0 | 1, m: Made): Foot => ({ y: s.axles[i][0] * BIKE_SCALE, z: s.axles[i][1] * BIKE_SCALE, rim: outline(m) });
+    standing.set(id, (f = [foot(0, s.front), foot(1, s.rear)]));
+  }
+  return f;
+};
+
+/**
+ * How far a machine has to be lifted so that its lower tyre just touches what is under it. Front wheel up or
+ * nose down it turns about its middle, which would push the other wheel into the road.
+ */
+export function stand(id: string, at: THREE.Vector3, turn: THREE.Quaternion, floor: (x: number, z: number) => number, flying: boolean): number {
+  AXLE.set(1, 0, 0).applyQuaternion(turn);
+  // A wheel that lies over reaches less far down, and stands on the round shoulder of its tyre.
+  const side = Math.abs(AXLE.y);
+  const flat = Math.sqrt(Math.max(0, 1 - side * side));
+  let up = -Infinity;
+  for (const f of feetOf(id)) {
+    HUB.set(0, f.y, f.z).applyQuaternion(turn);
+    let down = 0;
+    for (const [r, w] of f.rim) down = Math.max(down, r * flat + w * side);
+    up = Math.max(up, floor(at.x + HUB.x, at.z + HUB.z) - (at.y + HUB.y - down));
+  }
+  return flying ? Math.max(0, up) : Math.max(-0.06, up);
+}
+const AXLE = new V3();
+const HUB = new V3();
 
 /** Eyes of the rider in the finished size. */
 export const cycleEye = (id: string): P => {
